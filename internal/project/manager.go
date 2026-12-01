@@ -58,6 +58,14 @@ type Project struct {
 	BuildArgs      map[string]string // only meaningful when ImageSource == "build"; values for the Dockerfile's no-default ARGs
 	Framework      string            // "" or "wordpress"; detected from the project directory
 
+	// Runtime is what the app runs on: RuntimePHP (also what "" means, for
+	// projects created before runtimes existed) or RuntimeLaravelRust.
+	// Detected on first start and stored in the ingot.project.runtime
+	// label. It decides the prebuilt image, the infra env vars and which
+	// settings apply: PHPVersion and ServerRoot mean nothing to a Laravel
+	// for Rust app.
+	Runtime string
+
 	// Env holds user-supplied env vars for the container, managed with
 	// `ingot env set/unset` and stored in the ingot.project.env label. This
 	// is how a project gets config into its container the same way
@@ -100,6 +108,7 @@ type ImageChoice struct {
 	BuildContext   string
 	BuildArgs      map[string]string
 	Framework      string
+	Runtime        string
 }
 
 // GetCurrentProject returns the current project based on working directory
@@ -125,14 +134,20 @@ func (m *Manager) GetCurrentProject() (*Project, error) {
 				ImageType:      "prebuilt",
 				DockerfilePath: "Dockerfile",
 				BuildContext:   ".",
+				Runtime:        DetectRuntime(cwd),
 			}, nil
 		}
 		return nil, err
 	}
 
 	// Get configuration from Docker labels
+	runtime := info.Labels[runtimeLabel]
+	if runtime == "" {
+		runtime = RuntimePHP
+	}
+
 	phpVersion := info.Labels["ingot.project.php_version"]
-	if phpVersion == "" {
+	if phpVersion == "" && runtime == RuntimePHP {
 		phpVersion = config.DefaultPHPVersion
 	}
 
@@ -181,6 +196,7 @@ func (m *Manager) GetCurrentProject() (*Project, error) {
 		BuildContext:   buildContext,
 		BuildArgs:      buildArgs,
 		Framework:      info.Labels["ingot.project.framework"],
+		Runtime:        runtime,
 		Env:            env,
 		Idle:           info.Labels[idle.IdleLabel],
 	}, nil
@@ -329,9 +345,17 @@ func (m *Manager) Start(phpVersion string, imageChoice ImageChoice, serverRoot .
 		return err
 	}
 
-	// Determine PHP version to use
+	if imageChoice.Runtime != "" {
+		project.Runtime = imageChoice.Runtime
+	}
+
+	// Determine PHP version to use. Only PHP projects have one: for any
+	// other runtime it stays empty, so the version check below never sees
+	// a change.
 	var desiredPHPVersion string
-	if phpVersion != "" {
+	if !project.IsPHP() {
+		desiredPHPVersion = ""
+	} else if phpVersion != "" {
 		desiredPHPVersion = phpVersion
 	} else {
 		// Use current project's version or default
@@ -581,6 +605,9 @@ func (m *Manager) ChangeImage(choice ImageChoice) error {
 	project.BuildContext = choice.BuildContext
 	project.BuildArgs = choice.BuildArgs
 	project.Framework = choice.Framework
+	if choice.Runtime != "" {
+		project.Runtime = choice.Runtime
+	}
 	project.rebuildImage = true
 	m.prepareBuild(project)
 
@@ -640,18 +667,17 @@ func (m *Manager) ChangeServerRoot(newServerRoot string) error {
 // container was stopped it's left stopped after the recreate, so this only
 // changes config, never whether the project is running.
 func (m *Manager) SetEnv(vars map[string]string) error {
-	for key := range vars {
-		if IsReservedEnvKey(key) {
-			return fmt.Errorf("%s is set by ingot itself and cannot be overridden", key)
-		}
-	}
-
 	project, err := m.GetCurrentProject()
 	if err != nil {
 		return err
 	}
 	if project.Status == "not initialized" {
 		return fmt.Errorf("project not initialized")
+	}
+	for key := range vars {
+		if project.IsReservedEnvKey(key) {
+			return fmt.Errorf("%s is set by ingot itself and cannot be overridden", key)
+		}
 	}
 
 	if project.Env == nil {
@@ -743,8 +769,13 @@ func (m *Manager) List() ([]*Project, error) {
 			name = strings.TrimPrefix(containerName, "ingot_php_")
 		}
 
+		runtime := info.Labels[runtimeLabel]
+		if runtime == "" {
+			runtime = RuntimePHP
+		}
+
 		phpVersion := info.Labels["ingot.project.php_version"]
-		if phpVersion == "" {
+		if phpVersion == "" && runtime == RuntimePHP {
 			phpVersion = config.DefaultPHPVersion
 		}
 
@@ -757,6 +788,7 @@ func (m *Manager) List() ([]*Project, error) {
 			Name:       name,
 			Path:       info.Labels["ingot.project.path"],
 			PHPVersion: phpVersion,
+			Runtime:    runtime,
 			Status:     status,
 			Container:  containerName,
 			URL:        fmt.Sprintf("https://%s.test", name),
@@ -902,6 +934,7 @@ func (m *Manager) GetStatus() (*ProjectStatus, error) {
 		Name:       project.Name,
 		Path:       project.Path,
 		PHPVersion: project.PHPVersion,
+		Runtime:    project.RuntimeName(),
 		Container:  project.Container,
 		URL:        project.URL,
 		State:      project.Status,
@@ -935,7 +968,8 @@ func (m *Manager) GetStatus() (*ProjectStatus, error) {
 type ProjectStatus struct {
 	Name        string            `json:"name"`
 	Path        string            `json:"path"`
-	PHPVersion  string            `json:"php_version"`
+	PHPVersion  string            `json:"php_version,omitempty"`
+	Runtime     string            `json:"runtime"`
 	Container   string            `json:"container"`
 	URL         string            `json:"url"`
 	State       string            `json:"state"`
@@ -1042,6 +1076,9 @@ func (m *Manager) ImageReference(project *Project) string {
 			return fmt.Sprintf("local/%s:latest", project.Name)
 		}
 		return project.ImageURL
+	}
+	if project.Runtime == RuntimeLaravelRust {
+		return LaravelRustImage
 	}
 	phpVersion := project.PHPVersion
 	if phpVersion == "" {
@@ -1169,14 +1206,7 @@ func (m *Manager) createContainer(project *Project) error {
 	// Caddyfiles are never written to expect a default), and an empty
 	// substitution there is a hard Caddyfile parse failure, not a graceful
 	// fallback.
-	envVars := make(map[string]string, len(project.Env)+4)
-	for key, value := range project.Env {
-		envVars[key] = value
-	}
-	envVars["SERVER_NAME"] = ":80"
-	envVars["SERVER_ROOT"] = project.ServerRoot
-	envVars["HTTPS"] = "on"
-	envVars["PORT"] = "80"
+	envVars := containerEnv(project)
 
 	// Create container configuration
 	containerConfig := &docker.ContainerConfig{
@@ -1186,9 +1216,9 @@ func (m *Manager) createContainer(project *Project) error {
 		Restart:  "unless-stopped",
 		Network:  networkConfig.BridgeName,
 		User:     hostUIDRootGroup(),
-		Volumes: []string{
+		Volumes: append([]string{
 			fmt.Sprintf("%s:/app", project.Path),
-		},
+		}, runtimeVolumes(project)...),
 		Environment: envVars,
 		Labels: map[string]string{
 			"ingot.project.name":            project.Name,
@@ -1202,6 +1232,7 @@ func (m *Manager) createContainer(project *Project) error {
 			"ingot.project.build_context":   project.BuildContext,
 			"ingot.project.build_args":      serializeBuildArgs(project.BuildArgs),
 			"ingot.project.framework":       project.Framework,
+			runtimeLabel:                    project.Runtime,
 			envLabel:                        serializeEnv(project.Env),
 			idle.IdleLabel:                  project.Idle,
 		},

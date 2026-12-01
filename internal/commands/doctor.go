@@ -451,7 +451,9 @@ func (h *Handler) doctorProject(r *doctorReport, registryOK bool) {
 
 	if proj.Status == "not initialized" {
 		r.info("Not initialized in this directory (%s)", proj.Path)
-		if proj.Framework == "" {
+		if !proj.IsPHP() {
+			r.ok("Detected runtime: %s", proj.RuntimeName())
+		} else if proj.Framework == "" {
 			proj.Framework = project.DetectFramework(proj.Path)
 		}
 		if proj.Framework != "" {
@@ -464,7 +466,7 @@ func (h *Handler) doctorProject(r *doctorReport, registryOK bool) {
 	}
 
 	if proj.Status == "running" {
-		r.ok("Container %s running (PHP %s)", proj.Container, proj.PHPVersion)
+		r.ok("Container %s running (%s)", proj.Container, proj.RuntimeName())
 	} else {
 		r.warn(fmt.Sprintf("Container %s is %s", proj.Container, proj.Status), "ingot start")
 	}
@@ -547,7 +549,10 @@ func (h *Handler) doctorImage(r *doctorReport, image string, registryOK bool, ve
 		return
 	}
 	if err := h.docker.CheckRegistryAccess(image); err != nil {
-		fix := "check the tag exists in ghcr.io/aliasproject/php, or choose a different PHP version"
+		fix := "check the image name and tag exist"
+		if strings.HasPrefix(image, "ghcr.io/aliasproject/php:") {
+			fix = "check the tag exists in ghcr.io/aliasproject/php, or choose a different PHP version"
+		}
 		if local {
 			r.warn(fmt.Sprintf("Image %s not readable at the registry (%v); the cached copy will be used", image, err), fix)
 		} else {

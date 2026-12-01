@@ -15,19 +15,14 @@ import (
 // config files" invariant).
 const envLabel = "ingot.project.env"
 
-// reservedEnvKeys are the infra vars createContainer always sets itself, last,
-// so a user var can never override what ingot needs to route traffic to the
-// container. Rejected up front by SetEnv rather than silently clobbered.
-var reservedEnvKeys = map[string]bool{
-	"SERVER_NAME": true,
-	"SERVER_ROOT": true,
-	"HTTPS":       true,
-	"PORT":        true,
-}
-
-// IsReservedEnvKey reports whether key is one of ingot's own infra vars.
-func IsReservedEnvKey(key string) bool {
-	return reservedEnvKeys[key]
+// IsReservedEnvKey reports whether key is one of the infra vars
+// createContainer always sets itself, last, for the project's runtime (see
+// runtimeEnv), so a user var can never override what ingot needs to route
+// traffic to the container. SetEnv rejects them up front rather than
+// silently clobbering them.
+func (p *Project) IsReservedEnvKey(key string) bool {
+	_, reserved := runtimeEnv(p)[key]
+	return reserved
 }
 
 // ParseEnvPair splits a KEY=VALUE argument as given on the command line.

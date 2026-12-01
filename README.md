@@ -22,6 +22,7 @@ labels.
   with no output, instead of the browser's blank "HTTP ERROR 500"
 - Optional MySQL/PostgreSQL, and Mailpit for email testing
 - Automatic WordPress detection (extra extensions, hardening, live-reload)
+- Laravel for Rust apps, detected from `Cargo.toml`
 - A choice of prebuilt image, your project's own Dockerfile, or an arbitrary
   pulled image — per project, switchable any time
 - Per-project env vars injected into the container, same as production
@@ -205,6 +206,24 @@ is built:
 Switch between them any time with `ingot image <mode>` — no need to remove
 and recreate the project.
 
+### Laravel for Rust
+
+A project whose `Cargo.toml` depends on `laravel-rust` is detected as a
+Laravel for Rust app on first start. Ingot doesn't ask for a PHP version or
+a server root. Its prebuilt image is `ghcr.io/aliasproject/laravel-rust:dev`,
+which runs `laravel dev` against the project, so saving a file rebuilds and
+restarts the app (the image is still being built; until it's published, use
+the project's own Dockerfile). Downloaded crates and compiled dependencies
+are kept in the `ingot_cargo_registry`, `ingot_cargo_git` and
+`ingot_cargo_build` volumes, shared by every Laravel for Rust project, so
+recreating a container doesn't mean compiling the framework again.
+
+Whichever image it runs, Ingot sets `SERVER_HOST=0.0.0.0` and
+`SERVER_PORT=80`, which the app reads ahead of its `.env`, and
+`APP_URL=https://<project>.test`, which `ingot env set APP_URL=...` can
+replace. Trust the proxy in `src/app.rs` (`middleware.trust_proxies(["*"])`
+for local development), or the app builds `http://` URLs behind Caddy.
+
 ## Env vars
 
 To inject environment variables into a project's container — the same way
@@ -229,7 +248,8 @@ those same keys as real env vars would only shadow the file with a stale
 copy.
 
 `SERVER_NAME`, `SERVER_ROOT`, `HTTPS`, and `PORT` are reserved for Ingot
-itself and can't be set with `ingot env set`.
+itself and can't be set with `ingot env set`. In a Laravel for Rust project,
+the reserved ones are `SERVER_HOST`, `SERVER_PORT` and `PORT`.
 
 ## Environment variables
 
