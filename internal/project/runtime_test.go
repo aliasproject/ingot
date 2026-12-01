@@ -20,6 +20,8 @@ func TestDetectRuntime(t *testing.T) {
 		{"quoted key", "[dependencies]\n\"laravel-rust\" = \"0.1\"\n", RuntimeLaravelRust},
 		{"workspace dependencies", "[workspace.dependencies]\nlaravel-rust = \"0.1\"\n", RuntimeLaravelRust},
 		{"target table", "[target.'cfg(unix)'.dependencies.laravel-rust]\nversion = \"0.1\"\n", RuntimeLaravelRust},
+		{"underscore spelling", "[dependencies]\nlaravel_rust = \"0.1\"\n", RuntimeLaravelRust},
+		{"renamed dependency", "[dependencies]\nfw = { package = \"laravel-rust\", version = \"0.1\" }\n", RuntimeLaravelRust},
 		{"package named like it", "[package]\nname = \"laravel-rust\"\n", RuntimePHP},
 		{"other Rust app", "[dependencies]\naxum = \"0.8\"\n", RuntimePHP},
 		{"commented out", "[dependencies]\n# laravel-rust = \"0.1\"\n", RuntimePHP},

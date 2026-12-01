@@ -525,6 +525,9 @@ func (h *Handler) handleStart(args ...string) error {
 	phpVersion := h.config.DefaultPHPVersion
 	if !proj.IsPHP() {
 		phpVersion = ""
+		if len(args) > 0 && project.ValidatePHPVersion(args[0]) {
+			fmt.Printf(utils.Colorize("[INFO]", utils.ColorBlue)+" Ignoring PHP %s: '%s' is a %s app\n", args[0], proj.Name, proj.RuntimeName())
+		}
 	} else if len(args) > 0 && project.ValidatePHPVersion(args[0]) {
 		phpVersion = args[0]
 	} else if proj.Status == "not initialized" && imageChoice.ImageType != "custom" {
