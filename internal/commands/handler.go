@@ -696,6 +696,9 @@ func (h *Handler) handleImage(args []string) error {
 	switch mode {
 	case "prebuilt":
 		imageChoice.ImageType = "prebuilt"
+		if !proj.IsPHP() {
+			break
+		}
 		if framework := project.DetectFramework(proj.Path); framework != "" {
 			fmt.Printf(utils.Colorize("[INFO]", utils.ColorBlue)+" Detected a %s project - using the %s-optimized image\n", framework, framework)
 			imageChoice.Framework = framework
@@ -1473,7 +1476,7 @@ func (h *Handler) showProjectStatus(project *project.Project) error {
 	}
 
 	fmt.Printf("Project: %s\n", status.Name)
-	fmt.Printf("Runtime: %s\n", status.Runtime)
+	fmt.Printf("Runtime: %s\n", project.RuntimeName())
 	fmt.Printf("Status: %s\n", utils.FormatStatus(status.State))
 
 	if status.State == "running" {

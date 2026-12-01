@@ -59,10 +59,12 @@ func (p *Project) RuntimeName() string {
 	return "PHP " + p.PHPVersion
 }
 
-// laravelRustDepRe matches laravel-rust as a dependency in Cargo.toml, in
-// either form: `laravel-rust = ...` under [dependencies], or its own
-// [dependencies.laravel-rust] table.
-var laravelRustDepRe = regexp.MustCompile(`^\s*(laravel-rust\s*=|\[\s*(dependencies|dev-dependencies|build-dependencies)\.laravel-rust\s*\])`)
+// laravelRustDepRe matches laravel-rust as a dependency in Cargo.toml, as a
+// key in any dependency table (`laravel-rust = ...`, `"laravel-rust" = ...`,
+// or dotted, as in `laravel-rust.workspace = true`), or as a table of its
+// own under [dependencies], [workspace.dependencies],
+// [target.<cfg>.dependencies] and the like.
+var laravelRustDepRe = regexp.MustCompile(`^\s*("laravel-rust"|laravel-rust)\s*[.=]|^\s*\[[^\]]*dependencies\s*\.\s*("laravel-rust"|laravel-rust)\s*\]`)
 
 // DetectRuntime inspects the project root for a runtime other than PHP. A
 // Cargo.toml that depends on laravel-rust is a Laravel for Rust app; anything

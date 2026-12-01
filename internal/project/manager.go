@@ -934,7 +934,7 @@ func (m *Manager) GetStatus() (*ProjectStatus, error) {
 		Name:       project.Name,
 		Path:       project.Path,
 		PHPVersion: project.PHPVersion,
-		Runtime:    project.RuntimeName(),
+		Runtime:    project.Runtime,
 		Container:  project.Container,
 		URL:        project.URL,
 		State:      project.Status,
@@ -968,8 +968,8 @@ func (m *Manager) GetStatus() (*ProjectStatus, error) {
 type ProjectStatus struct {
 	Name        string            `json:"name"`
 	Path        string            `json:"path"`
-	PHPVersion  string            `json:"php_version,omitempty"`
-	Runtime     string            `json:"runtime"`
+	PHPVersion  string            `json:"php_version"`
+	Runtime     string            `json:"runtime"` // RuntimePHP or RuntimeLaravelRust
 	Container   string            `json:"container"`
 	URL         string            `json:"url"`
 	State       string            `json:"state"`
