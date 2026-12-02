@@ -81,7 +81,7 @@ container labels. Your project is then available at `https://<name>.test`.
 ### Project lifecycle
 
 ```
-ingot start [version]    Start (or create) the project container
+ingot start [version]    Start (or create) the project container; with no version, keeps its PHP version
 ingot stop               Stop the project container
 ingot restart            Restart the project container
 ingot remove / rm        Remove the project container

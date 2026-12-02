@@ -85,3 +85,16 @@ func TestStartPHPVersion(t *testing.T) {
 		})
 	}
 }
+
+func TestShownPHPVersion(t *testing.T) {
+	tests := []struct{ chosen, stored, want string }{
+		{"8.5", "8.3", "8.5"}, // version argument or prompt
+		{"", "8.3", "8.3"},    // existing project keeps its version
+		{"", "", "8.4"},       // new project on a custom image: Start's default
+	}
+	for _, tt := range tests {
+		if got := shownPHPVersion(tt.chosen, tt.stored, "8.4"); got != tt.want {
+			t.Errorf("shownPHPVersion(%q, %q) = %q, want %q", tt.chosen, tt.stored, got, tt.want)
+		}
+	}
+}

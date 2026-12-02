@@ -566,14 +566,7 @@ func (h *Handler) handleStart(args ...string) error {
 		return fmt.Errorf("failed to start global services: %w", err)
 	}
 
-	// With no version chosen, Start keeps the one on the project's
-	// container (proj.PHPVersion, from its label, or the default for a new
-	// project).
-	shownVersion := phpVersion
-	if shownVersion == "" {
-		shownVersion = proj.PHPVersion
-	}
-	runsOn := "PHP " + shownVersion
+	runsOn := "PHP " + shownPHPVersion(phpVersion, proj.PHPVersion, h.config.DefaultPHPVersion)
 	if !proj.IsPHP() {
 		runsOn = proj.RuntimeName()
 	}
@@ -645,13 +638,13 @@ func (h *Handler) handleStart(args ...string) error {
 	return fmt.Errorf("project started but status is unclear. Run 'ingot status' to check")
 }
 
-// startPHPVersion is the PHP version `ingot start` asks Start for. A valid
-// version argument wins. A new PHP project on the prebuilt image is asked
-// (prompt). Otherwise it's "", and Start keeps the version on the
-// project's container, so an existing project set with `ingot php` isn't
-// rebuilt on the default version. A non-PHP project has no PHP version,
-// and a custom image (a Dockerfile or a pulled image) brings its own, so
-// both also get "".
+// startPHPVersion is the PHP version `ingot start` asks Start for. A
+// non-PHP project has none (""). Otherwise a valid version argument wins,
+// as it always has, custom image or not. A new PHP project on the prebuilt
+// image is asked (prompt). Everything else gets "", and Start keeps the
+// version on the project's container (or the default for a new project),
+// so an existing project set with `ingot php` isn't rebuilt on the default
+// version.
 func startPHPVersion(proj *project.Project, imageChoice project.ImageChoice, args []string, prompt func() string) string {
 	if !proj.IsPHP() {
 		return ""
@@ -663,6 +656,19 @@ func startPHPVersion(proj *project.Project, imageChoice project.ImageChoice, arg
 		return prompt()
 	}
 	return ""
+}
+
+// shownPHPVersion is the version the start message names: the one chosen,
+// else the one on the project's container, else the default that Start
+// uses for a new project with none (such as one on a custom image).
+func shownPHPVersion(chosen, stored, defaultVersion string) string {
+	if chosen != "" {
+		return chosen
+	}
+	if stored != "" {
+		return stored
+	}
+	return defaultVersion
 }
 
 // promptForBuildArgs asks for a value for each ARG a Dockerfile declares
