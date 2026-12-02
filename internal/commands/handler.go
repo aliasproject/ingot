@@ -1558,7 +1558,7 @@ USAGE:
 
 COMMANDS:
   Project Management:
-    start [version]    Start project (with optional PHP version)
+    start [version]    Start project (with optional PHP version; an existing project keeps its own)
     stop               Stop the current project until the next start
     restart            Restart the current project
     rebuild            Force-recreate the container from a fresh image
