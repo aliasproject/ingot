@@ -470,13 +470,29 @@ func (h *Handler) handleStart(args ...string) error {
 	// custom-pull choice (see project.ImageChoice).
 	var imageChoice project.ImageChoice
 	if proj.Status == "not initialized" {
+		imageChoice.Runtime = proj.Runtime
+		if !proj.IsPHP() {
+			fmt.Printf(utils.Colorize("[INFO]", utils.ColorBlue)+" Detected a %s app\n", proj.RuntimeName())
+		}
+
 		useDockerfile := false
 		if project.HasDockerfile(proj.Path) {
-			choice := utils.SelectOption("A Dockerfile was found in this project. How should it be used?", []string{
+			// A Laravel for Rust app's Dockerfile is usually its release
+			// build, which recompiles everything on each rebuild, so offer
+			// the dev image first.
+			options := []string{
 				"Use this project's Dockerfile",
 				"Use a prebuilt image",
 				"Pull a different image",
-			})
+			}
+			if !proj.IsPHP() {
+				options = []string{
+					"Use the Laravel for Rust dev image",
+					"Use this project's Dockerfile",
+					"Pull a different image",
+				}
+			}
+			choice := utils.SelectOption("A Dockerfile was found in this project. How should it be used?", options)
 			switch choice {
 			case "Use this project's Dockerfile":
 				imageChoice.ImageType = "custom"
@@ -492,7 +508,7 @@ func (h *Handler) handleStart(args ...string) error {
 			}
 		}
 
-		if !useDockerfile && imageChoice.ImageType != "custom" {
+		if proj.IsPHP() && !useDockerfile && imageChoice.ImageType != "custom" {
 			if framework := project.DetectFramework(proj.Path); framework != "" {
 				fmt.Printf(utils.Colorize("[INFO]", utils.ColorBlue)+" Detected a %s project - using the %s-optimized image\n", framework, framework)
 				imageChoice.Framework = framework
@@ -504,8 +520,15 @@ func (h *Handler) handleStart(args ...string) error {
 	// prebuilt path (a custom Dockerfile or pulled image brings its own PHP
 	// version; this CLI doesn't choose it for either), so skip the prompt
 	// entirely when imageChoice picked one of those.
+	// A Laravel for Rust app has no PHP version and no server root: the
+	// binary serves its own public/ folder.
 	phpVersion := h.config.DefaultPHPVersion
-	if len(args) > 0 && project.ValidatePHPVersion(args[0]) {
+	if !proj.IsPHP() {
+		phpVersion = ""
+		if len(args) > 0 && project.ValidatePHPVersion(args[0]) {
+			fmt.Printf(utils.Colorize("[INFO]", utils.ColorBlue)+" Ignoring PHP %s: '%s' is a %s app\n", args[0], proj.Name, proj.RuntimeName())
+		}
+	} else if len(args) > 0 && project.ValidatePHPVersion(args[0]) {
 		phpVersion = args[0]
 	} else if proj.Status == "not initialized" && imageChoice.ImageType != "custom" {
 		// Only prompt for PHP version on first start
@@ -514,7 +537,7 @@ func (h *Handler) handleStart(args ...string) error {
 
 	// Collect server root path (default to "/app")
 	serverRoot := "/app/public"
-	if proj.Status == "not initialized" {
+	if proj.Status == "not initialized" && proj.IsPHP() {
 		// Only prompt for server root on first start
 		input := utils.GetInput("Enter server root path (default: /app/public): ")
 		if input != "" {
@@ -549,7 +572,11 @@ func (h *Handler) handleStart(args ...string) error {
 		return fmt.Errorf("failed to start global services: %w", err)
 	}
 
-	fmt.Printf(utils.Colorize("[STARTING]", utils.ColorCyan)+" Starting project '%s' with PHP %s...\n", proj.Name, phpVersion)
+	runsOn := "PHP " + phpVersion
+	if !proj.IsPHP() {
+		runsOn = proj.RuntimeName()
+	}
+	fmt.Printf(utils.Colorize("[STARTING]", utils.ColorCyan)+" Starting project '%s' with %s...\n", proj.Name, runsOn)
 
 	if err := h.projects.Start(phpVersion, imageChoice, serverRoot); err != nil {
 		cleanupOnFailure("project start failed")
@@ -607,7 +634,7 @@ func (h *Handler) handleStart(args ...string) error {
 
 	// Only show success message if we have valid project info
 	if project.Status == "running" && project.URL != "" {
-		fmt.Printf(utils.Colorize("[SUCCESS]", utils.ColorGreen)+" Project started successfully with PHP %s\n", phpVersion)
+		fmt.Printf(utils.Colorize("[SUCCESS]", utils.ColorGreen)+" Project started successfully with %s\n", project.RuntimeName())
 		fmt.Printf(utils.Colorize("[WEB]", utils.ColorBlue)+" Access your project at: %s\n", project.URL)
 		return h.showProjectStatus(project)
 	}
@@ -672,6 +699,9 @@ func (h *Handler) handleImage(args []string) error {
 	switch mode {
 	case "prebuilt":
 		imageChoice.ImageType = "prebuilt"
+		if !proj.IsPHP() {
+			break
+		}
 		if framework := project.DetectFramework(proj.Path); framework != "" {
 			fmt.Printf(utils.Colorize("[INFO]", utils.ColorBlue)+" Detected a %s project - using the %s-optimized image\n", framework, framework)
 			imageChoice.Framework = framework
@@ -876,7 +906,7 @@ func (h *Handler) handleList() error {
 	for _, proj := range projects {
 		asleep := waking && !stopped[proj.Name]
 		fmt.Printf("  %s (%s)\n", proj.Name, h.formatProjectStatus(proj.Status, asleep))
-		fmt.Printf("    PHP: %s\n", proj.PHPVersion)
+		fmt.Printf("    Runtime: %s\n", proj.RuntimeName())
 		fmt.Printf("    Path: %s\n", proj.Path)
 		if proj.Status == "running" || asleep {
 			fmt.Printf("    URL: %s\n", proj.URL)
@@ -896,6 +926,10 @@ func (h *Handler) handlePHPVersion(args []string) error {
 
 	if proj.Status == "not initialized" {
 		return fmt.Errorf("project not initialized. Run 'ingot start' first")
+	}
+
+	if !proj.IsPHP() {
+		return fmt.Errorf("'%s' is a %s app, which has no PHP version", proj.Name, proj.RuntimeName())
 	}
 
 	// PHP version only means anything on the prebuilt path - it's just the
@@ -945,6 +979,10 @@ func (h *Handler) handleServerRoot(args []string) error {
 
 	if proj.Status == "not initialized" {
 		return fmt.Errorf("project not initialized. Run 'ingot start' first")
+	}
+
+	if !proj.IsPHP() {
+		return fmt.Errorf("'%s' is a %s app, which serves its own files and has no server root", proj.Name, proj.RuntimeName())
 	}
 
 	// Get current server root from config
@@ -1411,7 +1449,7 @@ func (h *Handler) showStatus() error {
 	if err == nil && project.Status != "not initialized" {
 		fmt.Printf("\n" + utils.Colorize("[DIRECTORY]", utils.ColorCyan) + " Current Project:\n")
 		fmt.Printf("  Name: %s\n", project.Name)
-		fmt.Printf("  PHP: %s\n", project.PHPVersion)
+		fmt.Printf("  Runtime: %s\n", project.RuntimeName())
 		asleep := h.projectAsleep(project.Name, project.Status)
 		fmt.Printf("  Status: %s\n", h.formatProjectStatus(project.Status, asleep))
 		if project.Status == "running" || asleep {
@@ -1441,7 +1479,7 @@ func (h *Handler) showProjectStatus(project *project.Project) error {
 	}
 
 	fmt.Printf("Project: %s\n", status.Name)
-	fmt.Printf("PHP Version: %s\n", status.PHPVersion)
+	fmt.Printf("Runtime: %s\n", project.RuntimeName())
 	fmt.Printf("Status: %s\n", utils.FormatStatus(status.State))
 
 	if status.State == "running" {
