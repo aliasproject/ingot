@@ -522,18 +522,12 @@ func (h *Handler) handleStart(args ...string) error {
 	// entirely when imageChoice picked one of those.
 	// A Laravel for Rust app has no PHP version and no server root: the
 	// binary serves its own public/ folder.
-	phpVersion := h.config.DefaultPHPVersion
-	if !proj.IsPHP() {
-		phpVersion = ""
-		if len(args) > 0 && project.ValidatePHPVersion(args[0]) {
-			fmt.Printf(utils.Colorize("[INFO]", utils.ColorBlue)+" Ignoring PHP %s: '%s' is a %s app\n", args[0], proj.Name, proj.RuntimeName())
-		}
-	} else if len(args) > 0 && project.ValidatePHPVersion(args[0]) {
-		phpVersion = args[0]
-	} else if proj.Status == "not initialized" && imageChoice.ImageType != "custom" {
-		// Only prompt for PHP version on first start
-		phpVersion = utils.SelectOption("Select PHP Version", project.GetAvailablePHPVersions())
+	if !proj.IsPHP() && len(args) > 0 && project.ValidatePHPVersion(args[0]) {
+		fmt.Printf(utils.Colorize("[INFO]", utils.ColorBlue)+" Ignoring PHP %s: '%s' is a %s app\n", args[0], proj.Name, proj.RuntimeName())
 	}
+	phpVersion := startPHPVersion(proj, imageChoice, args, func() string {
+		return utils.SelectOption("Select PHP Version", project.GetAvailablePHPVersions())
+	})
 
 	// Collect server root path (default to "/app")
 	serverRoot := "/app/public"
@@ -572,7 +566,14 @@ func (h *Handler) handleStart(args ...string) error {
 		return fmt.Errorf("failed to start global services: %w", err)
 	}
 
-	runsOn := "PHP " + phpVersion
+	// With no version chosen, Start keeps the one on the project's
+	// container (proj.PHPVersion, from its label, or the default for a new
+	// project).
+	shownVersion := phpVersion
+	if shownVersion == "" {
+		shownVersion = proj.PHPVersion
+	}
+	runsOn := "PHP " + shownVersion
 	if !proj.IsPHP() {
 		runsOn = proj.RuntimeName()
 	}
@@ -642,6 +643,26 @@ func (h *Handler) handleStart(args ...string) error {
 	// Something went wrong if we get here
 	cleanupOnFailure("project started but status is unclear")
 	return fmt.Errorf("project started but status is unclear. Run 'ingot status' to check")
+}
+
+// startPHPVersion is the PHP version `ingot start` asks Start for. A valid
+// version argument wins. A new PHP project on the prebuilt image is asked
+// (prompt). Otherwise it's "", and Start keeps the version on the
+// project's container, so an existing project set with `ingot php` isn't
+// rebuilt on the default version. A non-PHP project has no PHP version,
+// and a custom image (a Dockerfile or a pulled image) brings its own, so
+// both also get "".
+func startPHPVersion(proj *project.Project, imageChoice project.ImageChoice, args []string, prompt func() string) string {
+	if !proj.IsPHP() {
+		return ""
+	}
+	if len(args) > 0 && project.ValidatePHPVersion(args[0]) {
+		return args[0]
+	}
+	if proj.Status == "not initialized" && imageChoice.ImageType != "custom" {
+		return prompt()
+	}
+	return ""
 }
 
 // promptForBuildArgs asks for a value for each ARG a Dockerfile declares
