@@ -64,7 +64,11 @@ func TestDetectRuntimeFromFiles(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			dir := t.TempDir()
+			// Glob metacharacters in the path mustn't hide a .php file.
+			dir := filepath.Join(t.TempDir(), "site [old]*")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
 			for _, f := range c.files {
 				path := filepath.Join(dir, f)
 				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

@@ -46,3 +46,29 @@ func TestMountSettingOnlyForApps(t *testing.T) {
 		}
 	}
 }
+
+func TestHostUserOnlyWhenMounted(t *testing.T) {
+	asBuilt := &Project{Name: "api", Runtime: RuntimeApp, Mount: MountNone}
+	if asBuilt.runsAsHostUser() || asBuilt.execUser() != "" {
+		t.Error("an app with nothing mounted should run and exec as its image's user")
+	}
+	if _, ok := containerEnv(asBuilt)["HOME"]; ok {
+		t.Error("an app run as its image's user shouldn't have HOME overridden")
+	}
+
+	mounted := &Project{Name: "api", Runtime: RuntimeApp, Mount: MountWorkdir}
+	if !mounted.runsAsHostUser() {
+		t.Error("an app with its folder mounted should run as the host user")
+	}
+	if got := containerEnv(mounted)["HOME"]; got != "/tmp" {
+		t.Errorf("mounted app HOME = %q, want /tmp", got)
+	}
+	mounted.Env = map[string]string{"HOME": "/home/dev"}
+	if got := containerEnv(mounted)["HOME"]; got != "/home/dev" {
+		t.Errorf("HOME set with ingot env = %q, want /home/dev", got)
+	}
+
+	if _, ok := containerEnv(&Project{Name: "shop", Runtime: RuntimePHP})["HOME"]; ok {
+		t.Error("a PHP project shouldn't get HOME")
+	}
+}

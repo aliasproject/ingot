@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -78,8 +79,8 @@ func tcpPort(entry string) string {
 	return port
 }
 
-// ImageExposedPort returns the lowest TCP port an image declares in
-// ExposedPorts, pulling it first if it isn't present locally, or "" if it
+// ImageExposedPort returns the TCP port an image declares in ExposedPorts
+// that's most likely its web server (see preferredPort), pulling it first if it isn't present locally, or "" if it
 // declares none or can't be read.
 func (m *Manager) ImageExposedPort(image string) string {
 	if err := m.pullOrUseLocal(image); err != nil {
@@ -93,7 +94,7 @@ func (m *Manager) ImageExposedPort(image string) string {
 }
 
 // lowestExposedPort parses `docker image inspect`'s ExposedPorts JSON
-// ({"3000/tcp":{}}) and returns the lowest TCP port in it.
+// ({"3000/tcp":{}}) and returns the TCP port in it preferredPort picks.
 func lowestExposedPort(raw string) string {
 	var exposed map[string]struct{}
 	if err := json.Unmarshal([]byte(raw), &exposed); err != nil {
@@ -109,8 +110,26 @@ func lowestExposedPort(raw string) string {
 	if len(ports) == 0 {
 		return ""
 	}
+	return strconv.Itoa(preferredPort(ports))
+}
+
+// preferredPort picks the likeliest web port from an image's exposed ports,
+// which Docker keeps unordered: 80, else 8080, else the lowest from 1024
+// up (dev servers listen there; 22 or 25 next to them is SSH or mail),
+// else the lowest.
+func preferredPort(ports []int) int {
 	sort.Ints(ports)
-	return strconv.Itoa(ports[0])
+	for _, want := range []int{80, 8080} {
+		if slices.Contains(ports, want) {
+			return want
+		}
+	}
+	for _, p := range ports {
+		if p >= 1024 {
+			return p
+		}
+	}
+	return ports[0]
 }
 
 // ChangePort sets the port an app project listens on and recreates its

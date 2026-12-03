@@ -257,7 +257,8 @@ changes it later:
   working directory. Run `ingot rebuild` to see code changes.
 - `ingot mount workdir`: the project folder is mounted at the image's
   `WORKDIR` (or `/app` if it sets none), and the container runs as you, so
-  files it writes there stay yours. This suits a dev server that reloads on
+  files it writes there stay yours. `HOME` is `/tmp`, since a stock image has
+  no home folder for your user; `ingot env set HOME=...` changes it. This suits a dev server that reloads on
   edits (`air`, `nodemon`, `cargo watch`). The mount hides whatever the image
   put in that folder, so dependencies come from your folder: run
   `npm install` and the like there, or with `ingot exec`.
@@ -285,7 +286,7 @@ way to update a running container's environment in place, and neither does
 production). A stopped project stays stopped.
 
 Ingot deliberately does **not** read your project's `.env`. The project
-directory is bind-mounted, so a framework that reads `.env` itself (Laravel,
+directory is bind-mounted (except in an app set to `ingot mount none`), so a framework that reads `.env` itself (Laravel,
 for example) already sees every edit instantly with no restart. Injecting
 those same keys as real env vars would only shadow the file with a stale
 copy.

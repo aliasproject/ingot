@@ -47,11 +47,15 @@ func TestDockerfileExposedPort(t *testing.T) {
 
 func TestLowestExposedPort(t *testing.T) {
 	for raw, want := range map[string]string{
-		`{"8080/tcp":{},"3000/tcp":{},"53/udp":{}}`: "3000",
-		`{"53/udp":{}}`: "",
-		`null`:          "",
-		`{}`:            "",
-		`not json`:      "",
+		`{"8080/tcp":{},"3000/tcp":{},"53/udp":{}}`: "8080",
+		`{"4000/tcp":{},"3000/tcp":{}}`:             "3000",
+		`{"22/tcp":{},"9000/tcp":{}}`:               "9000",
+		`{"443/tcp":{},"80/tcp":{}}`:                "80",
+		`{"25/tcp":{},"22/tcp":{}}`:                 "22",
+		`{"53/udp":{}}`:                             "",
+		`null`:                                      "",
+		`{}`:                                        "",
+		`not json`:                                  "",
 	} {
 		if got := lowestExposedPort(raw); got != want {
 			t.Errorf("lowestExposedPort(%s) = %q, want %q", raw, got, want)

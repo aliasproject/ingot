@@ -146,18 +146,29 @@ func hasPHP(projectPath string) bool {
 	if _, err := os.Stat(filepath.Join(projectPath, "composer.json")); err == nil {
 		return true
 	}
-	if matches, _ := filepath.Glob(filepath.Join(projectPath, "*.php")); len(matches) > 0 {
-		return true
-	}
 	entries, err := os.ReadDir(projectPath)
 	if err != nil {
 		return false
+	}
+	if hasPHPFile(entries) {
+		return true
 	}
 	for _, e := range entries {
 		if !e.IsDir() || skipPHPSearch[e.Name()] {
 			continue
 		}
-		if matches, _ := filepath.Glob(filepath.Join(projectPath, e.Name(), "*.php")); len(matches) > 0 {
+		if sub, err := os.ReadDir(filepath.Join(projectPath, e.Name())); err == nil && hasPHPFile(sub) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasPHPFile reports whether a folder listing has a .php file. It matches
+// names rather than globbing, so a project path with [, * or ? in it works.
+func hasPHPFile(entries []os.DirEntry) bool {
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(strings.ToLower(e.Name()), ".php") {
 			return true
 		}
 	}
@@ -223,7 +234,16 @@ func runtimeEnv(project *Project) map[string]string {
 // URLs from APP_URL, and its .env usually points at localhost:8000, which is
 // wrong under Ingot. Unlike most keys (see Project.Env), this one is worth
 // shadowing .env for, because only Ingot knows the project's address.
+//
+// An app with its folder mounted runs as the host user (see
+// createContainer), which a stock image (golang, node) has no passwd entry
+// for, so Docker leaves HOME as "/", where that user can't write: go's
+// build cache and npm's cache would fail. HOME=/tmp gives them somewhere
+// writable.
 func defaultEnv(project *Project) map[string]string {
+	if project.IsApp() && project.runsAsHostUser() {
+		return map[string]string{"HOME": "/tmp"}
+	}
 	if project.Runtime == RuntimeLaravelRust {
 		return map[string]string{"APP_URL": fmt.Sprintf("https://%s.test", project.Name)}
 	}

@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"os/user"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -900,7 +901,7 @@ func (m *Manager) Exec(command []string, interactive bool) error {
 		return fmt.Errorf("project container is not running")
 	}
 
-	err = m.docker.ExecCommand(project.Container, interactive, hostUser(), command...)
+	err = m.docker.ExecCommand(project.Container, interactive, project.execUser(), command...)
 	if err != nil {
 		// Check for common error patterns and provide better messages
 		errStr := err.Error()
@@ -942,10 +943,11 @@ func (m *Manager) OpenShell(userOverride string) error {
 
 	// Use the caller-supplied user when provided; otherwise fall back to the
 	// host user so that files touched in the shell keep the same owner as
-	// the mounted project files.
+	// the mounted project files (or, for an app with nothing mounted, the
+	// image's own user, who owns what it built).
 	u := userOverride
 	if u == "" {
-		u = hostUser()
+		u = project.execUser()
 	}
 
 	return m.docker.ExecCommand(project.Container, true, u, "sh")
@@ -1247,11 +1249,15 @@ func (m *Manager) createContainer(project *Project) error {
 	// its image chose, which is what the image was built and tested with.
 	target := mountTarget(project.MountSetting(), "")
 	if project.MountSetting() == MountWorkdir {
-		target = mountTarget(MountWorkdir, m.imageWorkdir(image))
+		workdir := m.imageWorkdir(image)
+		target = mountTarget(MountWorkdir, workdir)
+		if target != path.Clean(workdir) {
+			fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" %s sets no working directory, so the project is mounted at %s. If its server runs elsewhere, use 'ingot mount <path>'.\n", image, target)
+		}
 	}
 	volumes := runtimeVolumes(project)
 	containerUser := ""
-	if target != "" {
+	if project.runsAsHostUser() {
 		volumes = append([]string{fmt.Sprintf("%s:%s", project.Path, target)}, volumes...)
 		containerUser = hostUIDRootGroup()
 	}

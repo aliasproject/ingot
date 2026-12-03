@@ -876,6 +876,9 @@ func (h *Handler) handleImage(args []string) error {
 			exposed = proj.AppPort()
 		}
 		imageChoice.Port = promptForPort(exposed)
+		// The new image may need the code mounted where the old one
+		// didn't, or the other way round.
+		imageChoice.Mount = promptForMount(imageChoice.ImageSource == "pull")
 	}
 
 	fmt.Printf(utils.Colorize("[RESTARTING]", utils.ColorCyan)+" Switching '%s' to %s...\n", proj.Name, mode)

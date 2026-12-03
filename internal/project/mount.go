@@ -74,6 +74,22 @@ func mountTarget(setting, workdir string) string {
 	}
 }
 
+// runsAsHostUser reports whether the project's container, and `ingot exec`
+// and `ingot shell` in it, run as the host user: whenever the project
+// folder is mounted, so files written there stay the user's. An app run
+// with nothing mounted uses its image's own user instead.
+func (p *Project) runsAsHostUser() bool {
+	return p.MountSetting() != MountNone
+}
+
+// execUser is the user `ingot exec` and `ingot shell` run as by default.
+func (p *Project) execUser() string {
+	if !p.runsAsHostUser() {
+		return ""
+	}
+	return hostUser()
+}
+
 // DescribeMount says in words where the project folder ends up.
 func (p *Project) DescribeMount() string {
 	switch s := p.MountSetting(); s {
