@@ -166,7 +166,7 @@
                       class="font-mono text-[11.5px] border rounded-full px-3.5 min-h-[44px] transition-colors" x-text="e.label"></button>
             </template>
           </div>
-          <pre class="bg-panel px-6 py-5 overflow-x-auto font-mono text-[12.5px] leading-[1.8] text-dim m-0" x-html="current.lines"></pre>
+          <pre class="bg-panel px-6 py-5 overflow-x-auto font-mono text-[12.5px] leading-[1.8] text-dim m-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-molten" tabindex="0" role="region" :aria-label="current.label + ' example session'" x-html="current.lines"></pre>
           <div class="bg-bgalt border-t border-line/30 flex items-center flex-wrap gap-3 px-5 py-3">
             <span class="bg-ok text-bg font-bold rounded-md px-2.5 py-1 text-[11px] font-mono whitespace-nowrap" x-text="'\u25CF ' + current.state"></span>
             <span class="inline-flex items-center gap-1.5 font-mono text-[12px] text-ink">

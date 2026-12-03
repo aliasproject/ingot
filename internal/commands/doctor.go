@@ -513,9 +513,10 @@ func (h *Handler) doctorProject(r *doctorReport, registryOK bool) {
 			r.warn("Vhost predates scale to zero, so visiting the project while it's asleep won't start it",
 				"ingot cert repair")
 		}
-		// Checked on its own: a stopped or pre-scale-to-zero vhost can lack it too.
-		if !strings.Contains(vhost, ssl.Empty500Import) {
-			r.warn("Vhost predates the empty 500 page, so a PHP error with no output shows a blank browser error",
+		// Checked on its own: a stopped or pre-scale-to-zero vhost can lack it
+		// too. An app's vhost never has it (ssl.Upstream.ShowsEmpty500Page).
+		if !proj.IsApp() && !strings.Contains(vhost, ssl.Empty500Import) {
+			r.warn("Vhost predates the empty 500 page, so an app error with no output shows a blank browser error",
 				"ingot cert repair")
 		}
 	} else {

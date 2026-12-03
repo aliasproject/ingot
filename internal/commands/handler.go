@@ -1771,7 +1771,7 @@ func ShowHelp() {
 USAGE:
   ingot [command] [options]
 
-Each project folder gets https://<folder>.test. Ingot runs it in a container
+Each project folder gets a <folder>.test address. Ingot runs it in a container
 (PHP, Laravel for Rust, or any app with a Dockerfile or image), or serves an
 app you run yourself on this computer ('ingot link').
 
