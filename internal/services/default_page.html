@@ -372,6 +372,7 @@
                 color: var(--warn);
             }
 
+            .copy:focus-visible,
             .code-body:focus-visible {
                 outline: 2px solid var(--accent);
                 outline-offset: -2px;
@@ -589,7 +590,7 @@
 
             <section class="serve" aria-labelledby="serve-title">
                 <h2 id="serve-title">Start it from the project's folder</h2>
-                <p>
+                <p id="folder-note">
                     Ingot names each site after its folder, so
                     <span class="mono host">this address</span> is served
                     from a folder called
@@ -599,7 +600,7 @@
                     <div class="code-label">
                         <span>shell</span>
                         <button type="button" class="copy" id="copy" aria-label="Copy ingot start">
-                            <span class="idle"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h9" /></svg>Copy</span>
+                            <span class="idle"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h9" /></svg>Copy ingot start</span>
                             <span class="done"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>Copied</span>
                             <span class="fail">Couldn't copy</span>
                         </button>
@@ -644,7 +645,8 @@
 
         <script>
             (function () {
-                var host = location.hostname || "this address";
+                // A fully qualified host can end in a dot (foo.test.).
+                var host = (location.hostname || "").replace(/\.$/, "") || "this address";
                 // A project's address is its folder name plus .test
                 // (ssl.Manager), so the folder is the host minus .test.
                 var isTest = /\.test$/i.test(host);
@@ -660,6 +662,10 @@
                 if (isTest) {
                     document.getElementById("dns-value").textContent =
                         host + " resolves to Ingot";
+                } else {
+                    // Not a project address (an IP, say), so there's no
+                    // folder to name.
+                    document.getElementById("folder-note").hidden = true;
                 }
 
                 var button = document.getElementById("copy");
@@ -674,7 +680,12 @@
                 function show(state, message) {
                     button.classList.remove("copied", "failed");
                     button.classList.add(state);
-                    status.textContent = message;
+                    // Clear first, so a repeat of the same message is
+                    // announced again.
+                    status.textContent = "";
+                    setTimeout(function () {
+                        status.textContent = message;
+                    }, 50);
                     clearTimeout(timer);
                     timer = setTimeout(function () {
                         button.classList.remove(state);
@@ -694,6 +705,7 @@
                     area.style.opacity = "0";
                     document.body.appendChild(area);
                     area.select();
+                    area.setSelectionRange(0, command.length);
                     var ok = false;
                     try {
                         ok = document.execCommand("copy");
