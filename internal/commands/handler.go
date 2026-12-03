@@ -182,7 +182,7 @@ func (h *Handler) handleDefaultCommand() error {
 // handleGlobalCommand handles global service commands
 func (h *Handler) handleGlobalCommand(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("missing global subcommand. Use: global [start|stop|restart|status]")
+		return fmt.Errorf("missing global subcommand. Use: global [start|stop|restart|refresh|status]")
 	}
 
 	switch args[0] {
@@ -214,6 +214,18 @@ func (h *Handler) handleGlobalCommand(args []string) error {
 		fmt.Println(utils.Colorize("[SUCCESS]", utils.ColorGreen) + " Global services restarted")
 		h.hintVhostsWithoutWake()
 		return h.showServicesStatus()
+
+	case "refresh":
+		refreshed, err := h.services.Refresh()
+		if err != nil {
+			return fmt.Errorf("failed to refresh the proxy's config: %w", err)
+		}
+		if !refreshed {
+			fmt.Println(utils.Colorize("[INFO]", utils.ColorBlue) + " Global services aren't set up yet, so there's nothing to refresh. Run 'ingot global start'.")
+			return nil
+		}
+		fmt.Println(utils.Colorize("[SUCCESS]", utils.ColorGreen) + " Proxy config and pages refreshed")
+		return nil
 
 	case "status":
 		return h.showServicesStatus()
@@ -415,11 +427,26 @@ func (h *Handler) ensureUpdaterAuthenticated() {
 	}
 }
 
-// handleUpdate updates Ingot to the latest version
+// handleUpdate updates Ingot to the latest version, then has the new binary
+// refresh the proxy's base Caddyfile and pages. Those are copies in the
+// ingot_vhosts volume, written from the binary that last ran global start,
+// so without this they'd stay at the old version. This process is still the
+// old binary, so it runs the new one rather than refreshing itself.
 func (h *Handler) handleUpdate() error {
 	h.ensureUpdaterAuthenticated()
 
-	return h.updater.Update(false)
+	installed, err := h.updater.Update(false)
+	if err != nil || installed == "" {
+		return err
+	}
+
+	cmd := exec.Command(installed, "global", "refresh")
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		fmt.Println(utils.Colorize("[WARNING]", utils.ColorYellow) + " Warning: Couldn't refresh the proxy's config and pages for the new version. Run 'ingot global restart'.")
+	}
+	return nil
 }
 
 // handleCheckUpdate checks for available updates without installing
@@ -1823,6 +1850,7 @@ COMMANDS:
     global start       Start global services (DNS, Caddy, Mail)
     global stop        Stop global services
     global restart     Restart global services
+    global refresh     Rewrite the proxy's config and pages (runs after update)
     global status      Show services status
 
   Database:

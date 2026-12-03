@@ -289,6 +289,28 @@ func (m *Manager) WriteBaseConfig() error {
 	return nil
 }
 
+// Refresh brings the files WriteBaseConfig writes up to this binary's
+// version and has a running proxy load them, without restarting any
+// service. They're copies in the ingot_vhosts volume, so replacing the
+// binary (`ingot update`) leaves the old ones live until something rewrites
+// them; the update runs this through the new binary. It reports false, and
+// writes nothing, when global services were never set up.
+func (m *Manager) Refresh() (bool, error) {
+	if !m.docker.ContainerExists("ingot_proxy") {
+		return false, nil
+	}
+	if err := m.WriteBaseConfig(); err != nil {
+		return false, err
+	}
+	// A stopped proxy reads the new files when it next starts.
+	if m.docker.IsContainerRunning("ingot_proxy") {
+		if err := m.ssl.ReloadCaddy(); err != nil {
+			return false, fmt.Errorf("failed to reload Caddy: %w", err)
+		}
+	}
+	return true, nil
+}
+
 // Stop stops every global-service container (core services and any database)
 // without removing them. Containers are the only place a database's
 // existence is recorded (config.Config.Databases is in-memory only and empty
