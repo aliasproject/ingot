@@ -516,7 +516,7 @@ func (h *Handler) doctorProject(r *doctorReport, registryOK bool) {
 		// Checked on its own: a stopped or pre-scale-to-zero vhost can lack it
 		// too. An app's vhost never has it (ssl.Upstream.ShowsEmpty500Page).
 		if !proj.IsApp() && !strings.Contains(vhost, ssl.Empty500Import) {
-			r.warn("Vhost predates the empty 500 page, so an app error with no output shows a blank browser error",
+			r.warn("Vhost predates the empty 500 page, so a PHP or Laravel for Rust error with no output shows a blank browser error",
 				"ingot cert repair")
 		}
 	} else {

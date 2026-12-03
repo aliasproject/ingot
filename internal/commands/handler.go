@@ -1855,8 +1855,9 @@ COMMANDS:
 QUICK START:
   1. Go to your project folder
   2. Run 'ingot start'. The first run detects what the project is and asks
-     only what applies: the image, and the PHP version and server root for
-     PHP, or the port for an app
+     only what applies: for PHP, the image (if there's a Dockerfile), PHP
+     version and server root; for an app, the image, its port and how it
+     gets your code
   3. Open https://<folder>.test
   Or, for an app you run yourself: start it, then 'ingot link <port>'
 
