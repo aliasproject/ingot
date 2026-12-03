@@ -209,13 +209,13 @@ func (m *Manager) ReloadCaddy() error {
 }
 
 // EnsureCertificate generates the certificate for domain if it doesn't
-// exist yet. The CA must exist.
+// exist yet, or makes sure Caddy can read it if it does. The CA must exist.
 func (m *Manager) EnsureCertificate(domain string) error {
 	if !m.caExistsInVolume() {
 		return fmt.Errorf("CA certificate not found. Run 'ingot global start' first")
 	}
 	if m.certificateExists(domain) {
-		return nil
+		return m.fixCertPermissions(domain)
 	}
 	return m.GenerateCertificate(domain)
 }

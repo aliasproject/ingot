@@ -83,3 +83,18 @@ func TestParseLinkListing(t *testing.T) {
 		t.Fatalf("parseLinkListing = %+v", links)
 	}
 }
+
+// Moving a share between a relayed and a direct link adds or removes the
+// ingot_link_down import with the target.
+func TestRetargetLinkVhostRelayChange(t *testing.T) {
+	relayed := (&Link{Project: "api", Port: "3000", Relay: true}).Upstream()
+	direct := (&Link{Project: "api", Port: "3000"}).Upstream()
+	share := "http://x.example.com {\n    reverse_proxy " + relayed.Dial + " {\n        header_up X-Ingot-Share 1" + LinkDownBlock("api", relayed) + "\n    }\n\n    import ingot_linked api 3000\n}\n"
+	toDirect := RetargetLinkVhost(share, "api", direct)
+	if strings.Contains(toDirect, "ingot_link_down") || !strings.Contains(toDirect, "reverse_proxy host.docker.internal:3000 {\n        header_up X-Ingot-Share 1\n    }") {
+		t.Fatalf("relayed to direct:\n%s", toDirect)
+	}
+	if back := RetargetLinkVhost(toDirect, "api", relayed); back != share {
+		t.Fatalf("direct back to relayed:\n%s\nwant:\n%s", back, share)
+	}
+}

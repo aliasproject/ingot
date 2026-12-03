@@ -29,9 +29,9 @@ func TestRelayCaddyfile(t *testing.T) {
 }
 
 func TestValidProject(t *testing.T) {
-	for name, ok := range map[string]bool{"api": true, "my-app_2": true, "My App": false, "a.b": false, "-x": false, "": false, "../x": false} {
-		if validProject.MatchString(name) != ok {
-			t.Errorf("validProject(%q) = %v, want %v", name, !ok, ok)
+	for name, ok := range map[string]bool{"api": true, "my-app_2": true, "My App": false, "a.b": false, "-x": false, "": false, "../x": false, strings.Repeat("a", 63): true, strings.Repeat("a", 64): false} {
+		if (ValidateProject(name) == nil) != ok {
+			t.Errorf("ValidateProject(%q) ok = %v, want %v", name, !ok, ok)
 		}
 	}
 }

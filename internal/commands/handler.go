@@ -309,6 +309,12 @@ func (h *Handler) handleCertRepair() error {
 	if err != nil {
 		return fmt.Errorf("failed to list linked projects: %w", err)
 	}
+	// Whether a link needs a relay depends on the engine, which may have
+	// changed since it was made (Docker Desktop to a native engine).
+	relay := len(links) > 0 && h.links.UsesRelay()
+	for _, l := range links {
+		l.Relay = relay
+	}
 
 	if len(projects) == 0 && len(links) == 0 {
 		fmt.Println(utils.Colorize("[INFO]", utils.ColorBlue) + " No projects found")
@@ -449,6 +455,9 @@ func (h *Handler) handleUninstall() error {
 
 	// Stop all services
 	h.services.Stop()
+
+	// Link relays restart with Docker too.
+	h.links.RemoveAllRelays()
 
 	// Remove all projects
 	projects, _ := h.projects.List()
@@ -949,6 +958,13 @@ func (h *Handler) stopProject(manual bool) error {
 	project, err := h.projects.GetCurrentProject()
 	if err != nil {
 		return err
+	}
+	// Before anything else: stopping ends the share, and a linked app isn't
+	// Ingot's to stop.
+	if project.Status == "not initialized" {
+		if l, err := h.ssl.ReadLink(project.Name); err == nil && l != nil {
+			return fmt.Errorf("'%s' is linked to port %s. Ingot doesn't run the app, so stop or restart it yourself. Run 'ingot unlink' to stop serving it", project.Name, l.Port)
+		}
 	}
 
 	fmt.Printf(utils.Colorize("[STOPPING]", utils.ColorYellow)+" Stopping project '%s'...\n", project.Name)

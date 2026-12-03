@@ -83,6 +83,11 @@ func ValidateProject(project string) error {
 	if !validProject.MatchString(project) {
 		return fmt.Errorf("'%s' can't be a .test address: rename the folder to letters, digits, - and _", project)
 	}
+	// A DNS label's limit, which also keeps the socket path well inside a
+	// Unix socket's 108 bytes.
+	if len(project) > 63 {
+		return fmt.Errorf("'%s' is too long for a .test address: rename the folder to 63 characters or fewer", project)
+	}
 	return nil
 }
 
@@ -110,15 +115,16 @@ func (m *Manager) Create(project, path, port string, https bool) (*ssl.Link, err
 }
 
 // RestartRelays starts each relayed link's relay afresh, for `cert repair`:
-// it brings back a relay that was removed or broke, without touching the
-// vhosts, which the caller repairs.
+// it brings back a relay that was removed or broke, and removes the relay
+// of a link that no longer uses one, without touching the vhosts, which the
+// caller repairs.
 func (m *Manager) RestartRelays(links []*ssl.Link) error {
 	var errs []string
 	for _, l := range links {
+		m.removeRelay(l.Project)
 		if !l.Relay {
 			continue
 		}
-		m.removeRelay(l.Project)
 		if err := m.startRelay(l); err != nil {
 			errs = append(errs, fmt.Sprintf("%s: %v", l.Project, err))
 		}
@@ -180,6 +186,20 @@ func (m *Manager) waitForRelay(project, socket string) error {
 	logs, _ := m.docker.RunWithOutput("logs", "--tail", "3", name)
 	m.removeRelay(project)
 	return fmt.Errorf("the link relay didn't start:\n%s", logs)
+}
+
+// RemoveAllRelays removes every link's relay, for `ingot uninstall`: they
+// restart with Docker and would outlive Ingot.
+func (m *Manager) RemoveAllRelays() {
+	names, err := m.docker.ListContainers("label=" + projectLabel)
+	if err != nil {
+		return
+	}
+	for _, name := range names {
+		if name = strings.TrimSpace(name); name != "" {
+			m.docker.RemoveContainer(name, true)
+		}
+	}
 }
 
 func (m *Manager) removeRelay(project string) {

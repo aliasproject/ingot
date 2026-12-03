@@ -1,6 +1,7 @@
 package ssl
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -84,6 +85,11 @@ func (l *Link) Upstream() Upstream {
 	return Upstream{Port: l.Port, Linked: true, Dial: dial}
 }
 
+// ErrLinkUnreadable is ReadLink's error for a link vhost whose header can't
+// be read back. `ingot link` overwrites such a vhost and `ingot unlink`
+// removes it; everything else stops on it.
+var ErrLinkUnreadable = errors.New("link vhost can't be read")
+
 // ReadLink returns the project's link, or nil if it isn't linked. A link
 // vhost that can't be read back is an error, not "not linked": treating it
 // as absent would let `ingot start` add a second site for the same address.
@@ -97,7 +103,7 @@ func (m *Manager) ReadLink(project string) (*Link, error) {
 	}
 	l := parseLink(project, content)
 	if l == nil {
-		return nil, fmt.Errorf("the link for %s (%s in the ingot_vhosts volume) can't be read. Run 'ingot link <port>' in its folder to rewrite it", project, project+LinkVhostSuffix)
+		return nil, fmt.Errorf("%w: %s in the ingot_vhosts volume. Run 'ingot link <port>' in the %s folder to rewrite it, or 'ingot unlink' to remove it", ErrLinkUnreadable, project+LinkVhostSuffix, project)
 	}
 	return l, nil
 }
@@ -234,11 +240,16 @@ func LinkDownBlock(project string, up Upstream) string {
 }
 
 // RetargetLinkVhost points a linked project's share vhost at the link's new
-// upstream (`ingot link` with another port): the reverse_proxy target and
-// the port the ingot_linked and ingot_link_down imports show.
+// upstream (`ingot link` with another port, or on another engine): the
+// reverse_proxy target, the ingot_link_down import, which only a relayed
+// link has, and the port the imports show.
 func RetargetLinkVhost(vhost, project string, up Upstream) string {
 	target := regexp.MustCompile(`(?m)^(\s*reverse_proxy )\S+( \{)$`)
 	vhost = target.ReplaceAllString(vhost, "${1}"+strings.ReplaceAll(up.Dial, "$", "$$")+"${2}")
-	imports := regexp.MustCompile(`(import ingot_link(?:ed|_down) ` + regexp.QuoteMeta(project) + `) \d+`)
+	down := regexp.MustCompile(`\n\n\s*import ingot_link_down ` + regexp.QuoteMeta(project) + ` \d+`)
+	vhost = down.ReplaceAllString(vhost, "")
+	share := regexp.MustCompile(`(?m)^(\s*header_up X-Ingot-Share 1)$`)
+	vhost = share.ReplaceAllString(vhost, "${1}"+strings.ReplaceAll(LinkDownBlock(project, up), "$", "$$"))
+	imports := regexp.MustCompile(`(import ingot_linked ` + regexp.QuoteMeta(project) + `) \d+`)
 	return imports.ReplaceAllString(vhost, "${1} "+up.Port)
 }

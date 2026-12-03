@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -39,8 +40,17 @@ func (h *Handler) handleLink(args []string) error {
 		return fmt.Errorf("'%s' is already a project Ingot runs in a container. Run 'ingot rm' first to link it to an app on this computer instead", proj.Name)
 	}
 	previous, err := h.ssl.ReadLink(proj.Name)
+	if errors.Is(err, ssl.ErrLinkUnreadable) {
+		// Linking writes a whole new vhost, so a broken one is replaced.
+		previous, err = nil, nil
+	}
 	if err != nil {
 		return err
+	}
+	// Links are named after their folder, so a folder elsewhere with the
+	// same name takes the address over.
+	if previous != nil && previous.Path != proj.Path {
+		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" %s.test was linked from %s. It now serves this folder's app instead.\n", proj.Name, previous.Path)
 	}
 
 	if err := h.services.EnsureRunning(); err != nil {
@@ -70,7 +80,7 @@ func (h *Handler) handleLink(args []string) error {
 		}
 		return fmt.Errorf("failed to link: %w", err)
 	}
-	if previous != nil && previous.Port != port {
+	if previous != nil && previous.Upstream() != l.Upstream() {
 		if err := h.share.RetargetLink(proj.Name, l.Upstream()); err != nil {
 			fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Failed to point the share at the new port: %v. Run 'ingot share stop' and share it again.\n", err)
 		}
@@ -115,6 +125,10 @@ func (h *Handler) handleUnlink() error {
 	}
 	name := filepath.Base(cwd)
 	l, err := h.ssl.ReadLink(name)
+	if errors.Is(err, ssl.ErrLinkUnreadable) {
+		// Remove what can't be read rather than leave the folder stuck.
+		l, err = &ssl.Link{Project: name}, nil
+	}
 	if err != nil {
 		return err
 	}
@@ -133,7 +147,11 @@ func (h *Handler) handleUnlink() error {
 	if err := h.ssl.RemoveCertificate(name + ".test"); err != nil {
 		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Failed to remove the certificate: %v\n", err)
 	}
-	fmt.Printf(utils.Colorize("[SUCCESS]", utils.ColorGreen)+" '%s' is no longer linked to port %s\n", name, l.Port)
+	if l.Port == "" {
+		fmt.Printf(utils.Colorize("[SUCCESS]", utils.ColorGreen)+" '%s' is no longer linked\n", name)
+	} else {
+		fmt.Printf(utils.Colorize("[SUCCESS]", utils.ColorGreen)+" '%s' is no longer linked to port %s\n", name, l.Port)
+	}
 	return nil
 }
 
