@@ -19,20 +19,14 @@
         <style>
             :root {
                 --bg: #121110;
-                --panel: #181614;
                 --well: #0d0c0b;
                 --ink: #ede6dc;
                 --dim: #d2c9bc;
                 --subtle: #a09689;
                 --soft: rgba(237, 230, 220, 0.12);
                 --accent: #e8a04c;
-                --link: #f2c27b;
-                --link-hover: #ffffff;
                 --ok: #9cc795;
-                --ok-tint: rgba(156, 199, 149, 0.12);
                 --warn: #e6c86e;
-                --warn-tint: rgba(230, 200, 110, 0.12);
-                --glow: rgba(232, 160, 76, 0.1);
                 --serif: "Newsreader", Georgia, "Times New Roman", serif;
                 --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo,
                     Consolas, monospace;
@@ -43,20 +37,14 @@
             @media (prefers-color-scheme: light) {
                 :root {
                     --bg: #f6f2eb;
-                    --panel: #ffffff;
                     --well: #eee8de;
                     --ink: #1c1915;
                     --dim: #433c35;
                     --subtle: #675e55;
                     --soft: rgba(28, 25, 21, 0.12);
                     --accent: #8f521c;
-                    --link: #8f521c;
-                    --link-hover: #1c1915;
                     --ok: #2f6b3a;
-                    --ok-tint: rgba(47, 107, 58, 0.1);
                     --warn: #7a5f12;
-                    --warn-tint: rgba(122, 95, 18, 0.1);
-                    --glow: rgba(232, 160, 76, 0.16);
                 }
             }
 
@@ -67,8 +55,6 @@
             html,
             body,
             h1,
-            h2,
-            h3,
             p {
                 margin: 0;
             }
@@ -76,37 +62,26 @@
             body {
                 min-height: 100vh;
                 display: flex;
-                flex-direction: column;
-                background: var(--bg)
-                    radial-gradient(
-                        ellipse 70% 420px at 50% 0%,
-                        var(--glow),
-                        transparent 70%
-                    )
-                    no-repeat;
+                align-items: center;
+                justify-content: center;
+                background: var(--bg);
                 color: var(--ink);
                 font-family: var(--sans);
                 -webkit-font-smoothing: antialiased;
             }
 
-            a {
-                color: var(--link);
-                text-underline-offset: 3px;
-            }
-
-            a:hover {
-                color: var(--link-hover);
-            }
-
-            a:focus-visible,
-            button:focus-visible {
+            button:focus-visible,
+            .commands:focus-visible {
                 outline: 2px solid var(--accent);
                 outline-offset: 3px;
                 border-radius: 6px;
             }
 
-            .mono {
+            code {
                 font-family: var(--mono);
+                font-size: 0.9em;
+                color: var(--ink);
+                overflow-wrap: anywhere;
             }
 
             .sr-only {
@@ -118,94 +93,48 @@
                 white-space: nowrap;
             }
 
-            .bar {
-                height: 4px;
-                background: linear-gradient(90deg, #9a5a22, #e8a04c, #f2c27b);
-            }
-
-            .pad {
-                padding-left: 48px;
-                padding-right: 48px;
-            }
-
-            header {
+            main {
+                width: 100%;
+                max-width: 560px;
+                padding: 64px 32px;
                 display: flex;
-                align-items: center;
-                justify-content: space-between;
-                gap: 16px;
-                flex-wrap: wrap;
-                padding-top: 22px;
-                padding-bottom: 22px;
-                border-bottom: 1px solid var(--soft);
+                flex-direction: column;
+                gap: 28px;
             }
 
             .brand {
                 display: flex;
                 align-items: center;
-                gap: 10px;
+                gap: 8px;
+                color: var(--accent);
             }
 
             .wordmark {
                 font-family: var(--mono);
-                font-size: 19px;
+                font-size: 16px;
                 font-weight: 600;
                 letter-spacing: -0.02em;
+                color: var(--ink);
             }
 
-            .tagline {
-                margin-left: 6px;
+            .code-404 {
+                margin-left: 4px;
                 font-family: var(--mono);
-                font-size: 11.5px;
+                font-size: 12px;
                 color: var(--subtle);
-            }
-
-            .status {
-                display: inline-flex;
-                align-items: center;
-                gap: 8px;
-                font-family: var(--mono);
-                font-size: 11px;
-                font-weight: 600;
-                letter-spacing: 0.06em;
-                color: var(--warn);
-                background: var(--warn-tint);
-                border: 1px solid var(--warn);
-                border-radius: 999px;
-                padding: 5px 12px;
-            }
-
-            main {
-                flex: 1 0 auto;
-                width: 100%;
-                max-width: 880px;
-                margin: 0 auto;
-                padding-top: 88px;
-                padding-bottom: 72px;
-                display: flex;
-                flex-direction: column;
-                gap: 48px;
             }
 
             .intro {
                 display: flex;
                 flex-direction: column;
-                gap: 20px;
-            }
-
-            .eyebrow {
-                font-family: var(--mono);
-                font-size: 12px;
-                font-weight: 600;
-                letter-spacing: 0.14em;
-                text-transform: uppercase;
-                color: var(--accent);
+                gap: 14px;
             }
 
             h1 {
                 font-family: var(--serif);
                 font-weight: 500;
-                font-size: 52px;
-                line-height: 1.08;
+                font-size: 40px;
+                line-height: 1.12;
                 letter-spacing: -0.01em;
                 overflow-wrap: anywhere;
             }
@@ -215,136 +144,56 @@
             }
 
             .lede {
-                font-size: 17px;
-                line-height: 1.65;
+                font-size: 16px;
+                line-height: 1.6;
                 color: var(--dim);
-                max-width: 600px;
-            }
-
-            .checks {
-                display: grid;
-                grid-template-columns: repeat(4, minmax(0, 1fr));
-                list-style: none;
-                margin: 0;
-                padding: 0;
-                background: var(--panel);
-                border: 1px solid var(--soft);
-                border-radius: 12px;
-            }
-
-            .check {
-                display: flex;
-                gap: 14px;
-                align-items: flex-start;
-                padding: 18px 20px;
-                min-width: 0;
-            }
-
-            .check + .check {
-                border-left: 1px solid var(--soft);
-            }
-
-            .check-icon {
-                flex: 0 0 28px;
-                width: 28px;
-                height: 28px;
-                border-radius: 50%;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                background: var(--ok-tint);
-                color: var(--ok);
-            }
-
-            .check-name {
-                font-family: var(--mono);
-                font-size: 11px;
-                font-weight: 600;
-                letter-spacing: 0.1em;
-                text-transform: uppercase;
-                color: var(--ok);
-            }
-
-            .check-value {
-                margin-top: 4px;
-                font-size: 13.5px;
-                line-height: 1.45;
-                color: var(--dim);
-                overflow-wrap: anywhere;
-            }
-
-            .check.missing .check-icon {
-                background: var(--warn-tint);
-                color: var(--warn);
-            }
-
-            .check.missing .check-name {
-                color: var(--warn);
-            }
-
-            .serve {
-                display: flex;
-                flex-direction: column;
-                gap: 16px;
-            }
-
-            h2 {
-                font-family: var(--serif);
-                font-weight: 500;
-                font-size: 28px;
-                line-height: 1.2;
-                letter-spacing: -0.005em;
-            }
-
-            .serve p {
-                font-size: 15px;
-                line-height: 1.65;
-                color: var(--subtle);
-                max-width: 620px;
-            }
-
-            .serve p .mono {
-                font-size: 13.5px;
-                color: var(--ink);
-                overflow-wrap: anywhere;
             }
 
             .code {
-                margin-top: 4px;
-                background: var(--well);
-                border: 1px solid var(--soft);
-                border-radius: 10px;
-                font-family: var(--mono);
-                font-size: 13.5px;
-                line-height: 1.5;
-                color: var(--dim);
-                overflow: hidden;
-            }
-
-            .code-label {
                 display: flex;
                 align-items: center;
                 justify-content: space-between;
                 gap: 12px;
-                padding: 0 6px 0 16px;
-                border-bottom: 1px solid var(--soft);
-                font-size: 11px;
+                padding: 6px 6px 6px 18px;
+                background: var(--well);
+                border: 1px solid var(--soft);
+                border-radius: 10px;
+            }
+
+            .commands {
+                min-width: 0;
+                overflow-x: auto;
+                font-family: var(--mono);
+                font-size: 14px;
+                line-height: 1.7;
+                color: var(--dim);
+                white-space: pre;
+            }
+
+            .prompt {
                 color: var(--subtle);
+                user-select: none;
+            }
+
+            .run {
+                color: var(--ink);
             }
 
             .copy {
+                flex: 0 0 auto;
                 display: inline-flex;
                 align-items: center;
                 gap: 8px;
                 min-height: 44px;
-                padding: 0 12px;
+                min-width: 44px;
+                padding: 0 14px;
                 /* Transparent, but drawn in Windows high contrast mode. */
                 border: 1px solid transparent;
                 border-radius: 6px;
                 background: transparent;
                 color: var(--subtle);
                 font-family: var(--mono);
-                font-size: 11.5px;
+                font-size: 12px;
                 font-weight: 600;
                 cursor: pointer;
                 transition: color 150ms cubic-bezier(0.4, 0, 0.2, 1);
@@ -352,6 +201,14 @@
 
             .copy:hover {
                 color: var(--ink);
+            }
+
+            .copy .idle,
+            .copy.copied .done,
+            .copy.failed .fail {
+                display: inline-flex;
+                align-items: center;
+                gap: 8px;
             }
 
             .copy .done,
@@ -362,165 +219,26 @@
             }
 
             .copy.copied .done {
-                display: inline-flex;
-                align-items: center;
-                gap: 8px;
                 color: var(--ok);
             }
 
             .copy.failed .fail {
-                display: inline-flex;
                 color: var(--warn);
             }
 
-            .copy:focus-visible,
-            .code-body:focus-visible {
-                outline: 2px solid var(--accent);
-                outline-offset: -2px;
-            }
-
-            .copy .idle {
-                display: inline-flex;
-                align-items: center;
-                gap: 8px;
-            }
-
-            .code-body {
-                padding: 10px 0;
-                overflow-x: auto;
-            }
-
-            .code-line {
-                display: flex;
-                padding: 3px 0;
-            }
-
-            .ln {
-                flex: 0 0 auto;
-                width: 2.25rem;
-                margin-right: 14px;
-                padding-right: 12px;
-                border-right: 1px solid var(--soft);
-                text-align: right;
-                color: var(--subtle);
-                user-select: none;
-            }
-
-            .lc {
-                white-space: pre;
-                padding-right: 20px;
-            }
-
-            .kw {
-                color: var(--accent);
-            }
-
-            .cards {
-                display: grid;
-                grid-template-columns: repeat(2, minmax(0, 1fr));
-                gap: 20px;
-            }
-
-            .card {
-                background: var(--panel);
-                border: 1px solid var(--soft);
-                border-radius: 12px;
-                padding: 24px;
-                display: flex;
-                flex-direction: column;
-                gap: 12px;
-                min-width: 0;
-            }
-
-            h3 {
-                font-size: 15.5px;
-                font-weight: 600;
-            }
-
-            .card p {
+            .hint {
                 font-size: 14px;
                 line-height: 1.6;
                 color: var(--subtle);
             }
 
-            .chip {
-                align-self: flex-start;
-                font-family: var(--mono);
-                font-size: 12.5px;
-                background: var(--well);
-                border: 1px solid var(--soft);
-                border-radius: 6px;
-                padding: 5px 10px;
-            }
-
-            footer {
-                display: flex;
-                align-items: center;
-                justify-content: space-between;
-                gap: 12px 24px;
-                flex-wrap: wrap;
-                padding-top: 24px;
-                padding-bottom: 32px;
-                border-top: 1px solid var(--soft);
-                font-size: 13px;
-                color: var(--subtle);
-            }
-
-            footer span {
-                display: inline-flex;
-                align-items: center;
-                gap: 8px;
-            }
-
-            footer a {
-                display: inline-flex;
-                align-items: center;
-                min-height: 44px;
-                font-weight: 600;
-            }
-
-            @media (max-width: 900px) {
-                .checks {
-                    grid-template-columns: repeat(2, minmax(0, 1fr));
-                }
-
-                .check:nth-child(3) {
-                    border-left: 0;
-                }
-
-                .check:nth-child(n + 3) {
-                    border-top: 1px solid var(--soft);
-                }
-            }
-
             @media (max-width: 640px) {
-                .pad {
-                    padding-left: 20px;
-                    padding-right: 20px;
-                }
-
                 main {
-                    padding-top: 48px;
-                    padding-bottom: 48px;
-                    gap: 40px;
+                    padding: 40px 20px;
                 }
 
                 h1 {
-                    font-size: 36px;
-                }
-
-                .tagline {
-                    display: none;
-                }
-
-                .checks,
-                .cards {
-                    grid-template-columns: minmax(0, 1fr);
-                }
-
-                .check + .check {
-                    border-left: 0;
-                    border-top: 1px solid var(--soft);
+                    font-size: 32px;
                 }
             }
 
@@ -533,116 +251,38 @@
     </head>
 
     <body>
-        <div class="bar"></div>
-
-        <header class="pad">
+        <main>
             <div class="brand">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color: var(--accent)" aria-hidden="true"><path d="M2.5 18l3.2-8.5h12.6l3.2 8.5z" /><path d="M5.7 9.5L8 6h8l2.3 3.5" /></svg>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 18l3.2-8.5h12.6l3.2 8.5z" /><path d="M5.7 9.5L8 6h8l2.3 3.5" /></svg>
                 <span class="wordmark">ingot</span>
-                <span class="tagline">local dev environments</span>
+                <span class="code-404">· 404</span>
             </div>
-            <span class="status">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M8 12h8" /></svg>
-                404 · NO PROJECT
-            </span>
-        </header>
 
-        <main class="pad">
-            <section class="intro">
-                <p class="eyebrow">No project here</p>
-                <h1>Nothing is running at <em class="host">this address</em></h1>
+            <div class="intro">
+                <h1>No project at <em class="host">this address</em></h1>
                 <p class="lede">
-                    Ingot answered, so DNS, HTTPS and the proxy are all
-                    working. There just isn't a project linked to this
-                    address yet.
+                    Ingot is running, but nothing is linked to this address.
+                    Start the project from its folder<span id="folder-note">,
+                    <code class="folder">your-project</code></span>:
                 </p>
-            </section>
+            </div>
 
-            <ul class="checks" role="list" aria-label="What's working">
-                <li class="check">
-                    <span class="check-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg></span>
-                    <div>
-                        <p class="check-name">DNS <span class="sr-only">working</span></p>
-                        <p class="check-value" id="dns-value">This address reaches Ingot</p>
-                    </div>
-                </li>
-                <li class="check">
-                    <span class="check-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg></span>
-                    <div>
-                        <p class="check-name">HTTPS <span class="sr-only">working</span></p>
-                        <p class="check-value">Signed by Ingot Local CA</p>
-                    </div>
-                </li>
-                <li class="check">
-                    <span class="check-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg></span>
-                    <div>
-                        <p class="check-name">Proxy <span class="sr-only">working</span></p>
-                        <p class="check-value">Caddy answered this request</p>
-                    </div>
-                </li>
-                <li class="check missing">
-                    <span class="check-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M7 12h10" /></svg></span>
-                    <div>
-                        <p class="check-name">Project <span class="sr-only">missing</span></p>
-                        <p class="check-value">None linked to this address</p>
-                    </div>
-                </li>
-            </ul>
+            <div class="code">
+                <div class="commands" tabindex="0" role="region" aria-label="Commands"><span class="prompt" aria-hidden="true">$ </span>cd path/to/<span class="folder">your-project</span>
+<span class="prompt" aria-hidden="true">$ </span><span class="run">ingot start</span></div>
+                <button type="button" class="copy" id="copy">
+                    <span class="idle"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h9" /></svg>Copy<span class="sr-only"> ingot start</span></span>
+                    <span class="done"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>Copied</span>
+                    <span class="fail">Couldn't copy</span>
+                </button>
+            </div>
+            <p class="sr-only" id="copy-status" role="status" aria-live="polite"></p>
 
-            <section class="serve" aria-labelledby="serve-title">
-                <h2 id="serve-title">Start it from the project's folder</h2>
-                <p id="folder-note">
-                    Ingot names each site after its folder, so
-                    <span class="mono host">this address</span> is served
-                    from a folder called
-                    <span class="mono folder">your-project</span>.
-                </p>
-                <div class="code">
-                    <div class="code-label">
-                        <span>shell</span>
-                        <button type="button" class="copy" id="copy">
-                            <span class="idle"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h9" /></svg>Copy ingot start</span>
-                            <span class="done"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>Copied</span>
-                            <span class="fail">Couldn't copy</span>
-                        </button>
-                    </div>
-                    <div class="code-body" tabindex="0" role="region" aria-label="Commands">
-                        <div class="code-line"><span class="ln" aria-hidden="true">1</span><span class="lc"><span class="kw">cd</span> path/to/<span class="folder">your-project</span></span></div>
-                        <div class="code-line"><span class="ln" aria-hidden="true">2</span><span class="lc"><span class="kw">ingot</span> start</span></div>
-                    </div>
-                </div>
-                <p class="sr-only" id="copy-status" role="status" aria-live="polite"></p>
-            </section>
-
-            <section class="cards" aria-label="If that isn't it">
-                <div class="card">
-                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color: var(--accent)" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13" /><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01" /></svg>
-                    <h3>Expected a site here?</h3>
-                    <p>
-                        See every project Ingot knows about, and whether
-                        it's running or asleep.
-                    </p>
-                    <code class="chip">ingot ls</code>
-                </div>
-                <div class="card">
-                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color: var(--accent)" aria-hidden="true"><path d="M3 12h4l2.5-6 5 12 2.5-6h4" /></svg>
-                    <h3>Something else wrong?</h3>
-                    <p>
-                        Check Docker, the network, services and certificates
-                        in one pass.
-                    </p>
-                    <code class="chip">ingot doctor</code>
-                </div>
-            </section>
+            <p class="hint">
+                Expected a site here? <code>ingot ls</code> lists your
+                projects, and <code>ingot doctor</code> checks your setup.
+            </p>
         </main>
-
-        <footer class="pad">
-            <span>
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 18l3.2-8.5h12.6l3.2 8.5z" /><path d="M5.7 9.5L8 6h8l2.3 3.5" /></svg>
-                Ingot shows this page for any address without a project.
-            </span>
-            <a href="https://github.com/aliasproject/ingot" target="_blank" rel="noopener">Ingot on GitHub <span aria-hidden="true">↗</span><span class="sr-only"> (opens in a new tab)</span></a>
-        </footer>
 
         <script>
             (function () {
@@ -660,10 +300,7 @@
                 document.querySelectorAll(".folder").forEach(function (el) {
                     el.textContent = folder;
                 });
-                if (isTest) {
-                    document.getElementById("dns-value").textContent =
-                        host + " resolves to Ingot";
-                } else {
+                if (!isTest) {
                     // Not a project address (an IP, say), so there's no
                     // folder to name.
                     document.getElementById("folder-note").hidden = true;
