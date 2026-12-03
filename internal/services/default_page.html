@@ -151,6 +151,7 @@
 
             .code {
                 display: flex;
+                flex-wrap: wrap;
                 align-items: center;
                 justify-content: space-between;
                 gap: 12px;
@@ -181,6 +182,9 @@
 
             .copy {
                 flex: 0 0 auto;
+                /* Wraps below the commands, on the right, when both
+                   don't fit on one line. */
+                margin-left: auto;
                 display: inline-flex;
                 align-items: center;
                 gap: 8px;
@@ -271,7 +275,7 @@
                 <div class="commands" tabindex="0" role="region" aria-label="Commands"><span class="prompt" aria-hidden="true">$ </span>cd path/to/<span class="folder">your-project</span>
 <span class="prompt" aria-hidden="true">$ </span><span class="run">ingot start</span></div>
                 <button type="button" class="copy" id="copy">
-                    <span class="idle"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h9" /></svg>Copy<span class="sr-only"> ingot start</span></span>
+                    <span class="idle"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h9" /></svg>Copy ingot start</span>
                     <span class="done"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>Copied</span>
                     <span class="fail">Couldn't copy</span>
                 </button>
@@ -313,8 +317,9 @@
                 var command = "ingot start";
                 var timer;
 
-                // The live region alone announces the result, so screen
-                // readers don't hear it twice through a changed label.
+                // The live region announces the result: the button's
+                // own text changes too, but most screen readers don't
+                // announce a focused button's new name.
                 function show(state, message) {
                     button.classList.remove("copied", "failed");
                     button.classList.add(state);
