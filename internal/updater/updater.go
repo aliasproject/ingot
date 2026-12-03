@@ -84,24 +84,25 @@ func (u *Updater) CheckForUpdate() (*Release, bool, error) {
 	return release, isNewer, nil
 }
 
-// Update performs the self-update
-func (u *Updater) Update(force bool) error {
+// Update performs the self-update. It returns the path the new binary was
+// installed at, or "" when there was nothing to install.
+func (u *Updater) Update(force bool) (string, error) {
 	// Check for updates
 	release, isNewer, err := u.CheckForUpdate()
 	if err != nil {
-		return fmt.Errorf("failed to check for updates: %w", err)
+		return "", fmt.Errorf("failed to check for updates: %w", err)
 	}
 
 	if !isNewer && !force {
 		fmt.Printf("Already running the latest version (v%s)\n", config.Version)
-		return nil
+		return "", nil
 	}
 
 	// Get binary for current platform
 	platform := fmt.Sprintf("%s_%s", runtime.GOOS, runtime.GOARCH)
 	binary, ok := release.Downloads[platform]
 	if !ok {
-		return fmt.Errorf("no binary available for %s", platform)
+		return "", fmt.Errorf("no binary available for %s", platform)
 	}
 
 	// Show update info
@@ -266,12 +267,13 @@ func (u *Updater) detectPlatformFromAssetName(filename string) string {
 	return ""
 }
 
-// performUpdate downloads and replaces the binary
-func (u *Updater) performUpdate(binary *Binary) error {
+// performUpdate downloads and replaces the binary, and returns the path it
+// replaced.
+func (u *Updater) performUpdate(binary *Binary) (string, error) {
 	// Create temp file
 	tmpFile, err := os.CreateTemp("", "ingot-update-*")
 	if err != nil {
-		return fmt.Errorf("failed to create temp file: %w", err)
+		return "", fmt.Errorf("failed to create temp file: %w", err)
 	}
 	tmpPath := tmpFile.Name()
 	defer os.Remove(tmpPath)
@@ -279,19 +281,19 @@ func (u *Updater) performUpdate(binary *Binary) error {
 	// Download binary
 	if err := u.downloadFile(binary.URL, tmpFile, binary.SHA256, binary.Size); err != nil {
 		tmpFile.Close()
-		return fmt.Errorf("download failed: %w", err)
+		return "", fmt.Errorf("download failed: %w", err)
 	}
 	tmpFile.Close()
 
 	// Make executable
 	if err := os.Chmod(tmpPath, 0755); err != nil {
-		return fmt.Errorf("failed to set permissions: %w", err)
+		return "", fmt.Errorf("failed to set permissions: %w", err)
 	}
 
 	// Get current binary path
 	execPath, err := os.Executable()
 	if err != nil {
-		return fmt.Errorf("failed to get executable path: %w", err)
+		return "", fmt.Errorf("failed to get executable path: %w", err)
 	}
 
 	// Resolve symlinks
@@ -302,11 +304,11 @@ func (u *Updater) performUpdate(binary *Binary) error {
 
 	// Try to replace binary
 	if err := u.replaceBinary(tmpPath, realPath); err != nil {
-		return fmt.Errorf("failed to replace binary: %w", err)
+		return "", fmt.Errorf("failed to replace binary: %w", err)
 	}
 
 	fmt.Println(utils.Colorize("[SUCCESS]", utils.ColorGreen) + " Update complete! The new version is now active.")
-	return nil
+	return realPath, nil
 }
 
 // replaceBinary handles replacing the binary with proper permission handling.
