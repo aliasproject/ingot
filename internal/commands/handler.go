@@ -123,6 +123,8 @@ func (h *Handler) Execute(args []string) error {
 		return h.handleIdle(commandArgs)
 	case "port":
 		return h.handlePort(commandArgs)
+	case "mount":
+		return h.handleMount(commandArgs)
 	case "share":
 		return h.handleShare(commandArgs)
 
@@ -755,7 +757,27 @@ func (h *Handler) chooseAppImage(proj *project.Project) (project.ImageChoice, er
 	}
 
 	choice.Port = promptForPort(defaultPort)
+	choice.Mount = promptForMount(choice.ImageSource == "pull")
 	return choice, nil
+}
+
+// promptForMount asks how an app's code reaches its container. A
+// Dockerfile is usually the app's build, so running what it built comes
+// first; a pulled image is more often a stock runtime (node, golang) that
+// needs the code mounted.
+func promptForMount(pulled bool) string {
+	const (
+		asBuilt = "Run what the image built (run 'ingot rebuild' after changes)"
+		mounted = "Mount this folder at the image's working directory (for a dev server that reloads on changes)"
+	)
+	options := []string{asBuilt, mounted}
+	if pulled {
+		options = []string{mounted, asBuilt}
+	}
+	if utils.SelectOption("How should the container get your code?", options) == mounted {
+		return project.MountWorkdir
+	}
+	return project.MountNone
 }
 
 // promptForPort asks which port the app listens on, offering the one its
@@ -841,9 +863,27 @@ func (h *Handler) handleImage(args []string) error {
 		return fmt.Errorf("unknown image mode '%s'. Use: prebuilt, dockerfile, or pull", mode)
 	}
 
+	// A different image may listen somewhere else: offer its port, falling
+	// back to the one the project uses now.
+	if proj.IsApp() {
+		exposed := ""
+		if imageChoice.ImageSource == "build" {
+			exposed = project.DockerfileExposedPort(filepath.Join(proj.Path, imageChoice.DockerfilePath))
+		} else {
+			exposed = h.projects.ImageExposedPort(imageChoice.ImageURL)
+		}
+		if exposed == "" {
+			exposed = proj.AppPort()
+		}
+		imageChoice.Port = promptForPort(exposed)
+	}
+
 	fmt.Printf(utils.Colorize("[RESTARTING]", utils.ColorCyan)+" Switching '%s' to %s...\n", proj.Name, mode)
 	if err := h.projects.ChangeImage(imageChoice); err != nil {
 		return fmt.Errorf("failed to switch image: %w", err)
+	}
+	if imageChoice.Port != "" && imageChoice.Port != proj.AppPort() {
+		h.retargetPort(proj.Name, imageChoice.Port)
 	}
 
 	h.clearStopped(proj.Name)
@@ -1556,6 +1596,9 @@ func (h *Handler) showStatus() error {
 		fmt.Printf("\n" + utils.Colorize("[DIRECTORY]", utils.ColorCyan) + " Current Project:\n")
 		fmt.Printf("  Name: %s\n", project.Name)
 		fmt.Printf("  Runtime: %s\n", project.RuntimeName())
+		if project.IsApp() {
+			fmt.Printf("  Code: %s\n", project.DescribeMount())
+		}
 		asleep := h.projectAsleep(project.Name, project.Status)
 		fmt.Printf("  Status: %s\n", h.formatProjectStatus(project.Status, asleep))
 		if project.Status == "running" || asleep {
@@ -1586,6 +1629,9 @@ func (h *Handler) showProjectStatus(project *project.Project) error {
 
 	fmt.Printf("Project: %s\n", status.Name)
 	fmt.Printf("Runtime: %s\n", project.RuntimeName())
+	if project.IsApp() {
+		fmt.Printf("Code: %s\n", project.DescribeMount())
+	}
 	fmt.Printf("Status: %s\n", utils.FormatStatus(status.State))
 
 	if status.State == "running" {
@@ -1650,6 +1696,8 @@ COMMANDS:
     server-root [path] Change server root path
     image [mode]       Switch image mode: prebuilt, dockerfile, or pull
     port [port]        Show or change the port an app runs on in its container
+    mount [setting]    Show or change how an app gets its code: none,
+                        workdir, or an absolute path
     env list           Show env vars injected into the container
     env set K=V ...    Set one or more env vars (recreates the container)
     env unset K ...    Remove one or more env vars (recreates the container)
@@ -1701,6 +1749,7 @@ EXAMPLES:
   ingot image prebuilt     # Switch back to the prebuilt image
   ingot image dockerfile   # Switch to building from the project's Dockerfile
   ingot port 3000          # The app in this project's image listens on 3000
+  ingot mount workdir      # Mount the code where the image's dev server runs
   ingot env set APP_DEBUG=true DB_HOST=ingot_mysql  # Inject env vars
   ingot env unset APP_DEBUG # Remove an env var
   ingot share              # Get a public URL for the current project

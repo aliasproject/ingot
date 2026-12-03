@@ -88,6 +88,12 @@ type Project struct {
 	// AppPort, which every reader should use.
 	Port string
 
+	// Mount is how an app project's folder reaches its container, from the
+	// ingot.project.mount label (`ingot mount`): MountNone, MountWorkdir or
+	// an absolute path. Empty means DefaultMountPath; see MountSetting,
+	// which every reader should use.
+	Mount string
+
 	// rebuildImage makes createContainer build a Dockerfile project's image
 	// even though one already exists (Rebuild, ChangeImage). Other recreates
 	// (env, idle, PHP version, server root) reuse it, so they never prompt
@@ -115,6 +121,7 @@ type ImageChoice struct {
 	Framework      string
 	Runtime        string
 	Port           string
+	Mount          string
 }
 
 // GetCurrentProject returns the current project based on working directory
@@ -206,6 +213,7 @@ func (m *Manager) GetCurrentProject() (*Project, error) {
 		Env:            env,
 		Idle:           info.Labels[idle.IdleLabel],
 		Port:           info.Labels[idle.PortLabel],
+		Mount:          info.Labels[mountLabel],
 	}, nil
 }
 
@@ -410,6 +418,9 @@ func (m *Manager) Start(phpVersion string, imageChoice ImageChoice, serverRoot .
 	}
 	if imageChoice.Port != "" {
 		project.Port = imageChoice.Port
+	}
+	if imageChoice.Mount != "" {
+		project.Mount = imageChoice.Mount
 	}
 
 	// Check if container exists
@@ -617,6 +628,12 @@ func (m *Manager) ChangeImage(choice ImageChoice) error {
 	project.Framework = choice.Framework
 	if choice.Runtime != "" {
 		project.Runtime = choice.Runtime
+	}
+	if choice.Port != "" {
+		project.Port = choice.Port
+	}
+	if choice.Mount != "" {
+		project.Mount = choice.Mount
 	}
 	project.rebuildImage = true
 	m.prepareBuild(project)
@@ -1222,17 +1239,32 @@ func (m *Manager) createContainer(project *Project) error {
 	// fallback.
 	envVars := containerEnv(project)
 
+	// The project folder is bind-mounted where the image expects it: /app
+	// for PHP and Laravel for Rust, and for an app wherever its mount
+	// setting says, or nowhere, so a Dockerfile that builds into /app isn't
+	// hidden by the mount. Only a container with the folder mounted runs as
+	// the host user (see hostUIDRootGroup); without one it runs as the user
+	// its image chose, which is what the image was built and tested with.
+	target := mountTarget(project.MountSetting(), "")
+	if project.MountSetting() == MountWorkdir {
+		target = mountTarget(MountWorkdir, m.imageWorkdir(image))
+	}
+	volumes := runtimeVolumes(project)
+	containerUser := ""
+	if target != "" {
+		volumes = append([]string{fmt.Sprintf("%s:%s", project.Path, target)}, volumes...)
+		containerUser = hostUIDRootGroup()
+	}
+
 	// Create container configuration
 	containerConfig := &docker.ContainerConfig{
-		Name:     project.Container,
-		Image:    image,
-		Detached: true,
-		Restart:  "unless-stopped",
-		Network:  networkConfig.BridgeName,
-		User:     hostUIDRootGroup(),
-		Volumes: append([]string{
-			fmt.Sprintf("%s:/app", project.Path),
-		}, runtimeVolumes(project)...),
+		Name:        project.Container,
+		Image:       image,
+		Detached:    true,
+		Restart:     "unless-stopped",
+		Network:     networkConfig.BridgeName,
+		User:        containerUser,
+		Volumes:     volumes,
 		Environment: envVars,
 		Labels: map[string]string{
 			"ingot.project.name":            project.Name,
@@ -1250,6 +1282,7 @@ func (m *Manager) createContainer(project *Project) error {
 			envLabel:                        serializeEnv(project.Env),
 			idle.IdleLabel:                  project.Idle,
 			idle.PortLabel:                  appPortLabel(project),
+			mountLabel:                      mountLabelValue(project),
 		},
 		DNS: dnsServers,
 	}

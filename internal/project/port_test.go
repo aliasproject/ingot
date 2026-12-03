@@ -25,7 +25,9 @@ func TestDockerfileExposedPort(t *testing.T) {
 		{"first TCP of several", "FROM x\nEXPOSE 53/udp 4000 5000\n", "4000"},
 		{"only UDP", "FROM x\nEXPOSE 53/udp\n", ""},
 		{"build arg", "FROM x\nARG PORT=3000\nEXPOSE $PORT\n", ""},
-		{"first EXPOSE wins", "FROM x AS build\nEXPOSE 9000\nFROM y\nEXPOSE 3000\n", "9000"},
+		{"final stage wins", "FROM x AS build\nEXPOSE 9000\nFROM y\nEXPOSE 3000\n", "3000"},
+		{"builder only", "FROM x AS build\nEXPOSE 9000\nFROM y\nCMD [\"/app\"]\n", ""},
+		{"first in the final stage", "FROM y\nEXPOSE 3000\nEXPOSE 4000\n", "3000"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

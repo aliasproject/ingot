@@ -30,9 +30,12 @@ func appPortLabel(project *Project) string {
 
 var exposeRe = regexp.MustCompile(`(?i)^\s*EXPOSE\s+(.+)$`)
 
-// DockerfileExposedPort returns the first TCP port a Dockerfile EXPOSEs, or
-// "" if it exposes none (or only UDP, or only through a build arg, which
-// can't be known before the build).
+var fromRe = regexp.MustCompile(`(?i)^\s*FROM\s`)
+
+// DockerfileExposedPort returns the first TCP port the Dockerfile's final
+// stage EXPOSEs, the stage that runs; a builder stage's ports don't count.
+// It returns "" if the final stage exposes none (or only UDP, or only
+// through a build arg, which can't be known before the build).
 func DockerfileExposedPort(dockerfilePath string) string {
 	f, err := os.Open(dockerfilePath)
 	if err != nil {
@@ -40,19 +43,26 @@ func DockerfileExposedPort(dockerfilePath string) string {
 	}
 	defer f.Close()
 
+	port := ""
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
-		m := exposeRe.FindStringSubmatch(scanner.Text())
-		if m == nil {
+		line := scanner.Text()
+		if fromRe.MatchString(line) {
+			port = "" // a new stage
+			continue
+		}
+		m := exposeRe.FindStringSubmatch(line)
+		if m == nil || port != "" {
 			continue
 		}
 		for _, field := range strings.Fields(m[1]) {
-			if port := tcpPort(field); port != "" {
-				return port
+			if p := tcpPort(field); p != "" {
+				port = p
+				break
 			}
 		}
 	}
-	return ""
+	return port
 }
 
 // tcpPort reads one EXPOSE or ExposedPorts entry ("3000", "3000/tcp",

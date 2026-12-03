@@ -260,8 +260,13 @@ func (m *Manager) updateVhostToHTTP(projectName string) error {
 	// Create HTTP-only vhost configuration - no tls directive, so Caddy serves
 	// this site block in plaintext instead of attempting automatic HTTPS (which
 	// can't work for .test domains anyway; see createCaddyVhost).
+	port, err := m.ProjectPort(projectName)
+	if err != nil {
+		return err
+	}
+
 	httpVhostConfig := fmt.Sprintf(`http://%s.test {
-    reverse_proxy ingot_php_%s:`+m.ProjectPort(projectName)+` {
+    reverse_proxy ingot_php_%s:%s {
         header_up Host {host}
         header_up X-Real-IP {remote}
         header_up X-Forwarded-For {remote}
@@ -271,7 +276,7 @@ func (m *Manager) updateVhostToHTTP(projectName string) error {
     }
     `+ending+`%s
 }
-`, projectName, projectName, projectName, projectName)
+`, projectName, projectName, port, projectName, projectName)
 
 	// Write HTTP vhost configuration to volume
 	if err := m.docker.WriteFileToVolume("ingot_vhosts", projectName+".caddyfile", []byte(httpVhostConfig)); err != nil {
@@ -515,7 +520,11 @@ func (m *Manager) copyCAToTempFile(tmpPath string) error {
 // handles WebSocket upgrade automatically, so neither needs the manual
 // resolver/upgrade-header wiring the old nginx vhost required.
 func (m *Manager) createCaddyVhost(projectName, domain string, stopped bool) error {
-	vhostConfig := caddyVhost(projectName, domain, m.ProjectPort(projectName), stopped)
+	port, err := m.ProjectPort(projectName)
+	if err != nil {
+		return err
+	}
+	vhostConfig := caddyVhost(projectName, domain, port, stopped)
 
 	// Write directly to the ingot_vhosts volume rather than docker exec-ing into
 	// the Caddy container, so vhosts can be written/repaired even when Caddy isn't
@@ -528,15 +537,22 @@ func (m *Manager) createCaddyVhost(projectName, domain string, stopped bool) err
 
 // ProjectPort is the port the project's server listens on in its container,
 // from the port label createContainer writes. A project without one (PHP,
-// Laravel for Rust, or one created before ports existed) listens on 80, and
-// so does one whose container can't be read: that's what every vhost
-// proxied to before.
-func (m *Manager) ProjectPort(projectName string) string {
+// Laravel for Rust, or one created before ports existed) listens on 80, as
+// does a name with no container, whose vhost has nothing to reach anyway.
+// Any other failure to read the container is an error: guessing 80 would
+// silently break an app on another port.
+func (m *Manager) ProjectPort(projectName string) (string, error) {
 	info, err := m.docker.InspectContainer("ingot_php_" + projectName)
-	if err != nil || info.Labels[idle.PortLabel] == "" {
-		return "80"
+	if err == docker.ErrContainerNotFound {
+		return "80", nil
 	}
-	return info.Labels[idle.PortLabel]
+	if err != nil {
+		return "", fmt.Errorf("failed to read the project's port: %w", err)
+	}
+	if info.Labels[idle.PortLabel] == "" {
+		return "80", nil
+	}
+	return info.Labels[idle.PortLabel], nil
 }
 
 // caddyVhost renders the site block createCaddyVhost writes.

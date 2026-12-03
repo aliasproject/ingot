@@ -1,0 +1,48 @@
+package project
+
+import "testing"
+
+func TestValidateMount(t *testing.T) {
+	for setting, ok := range map[string]bool{
+		"none": true, "workdir": true, "/src": true, "/app": true, "/srv/app/": true,
+		"": false, "src": false, "/": false, "/..": false, "/a:b": false, "/a,b": false, "app": false,
+	} {
+		if err := ValidateMount(setting); (err == nil) != ok {
+			t.Errorf("ValidateMount(%q) = %v, want ok=%v", setting, err, ok)
+		}
+	}
+}
+
+func TestMountTarget(t *testing.T) {
+	cases := []struct{ setting, workdir, want string }{
+		{MountNone, "/app", ""},
+		{MountWorkdir, "/usr/src/app", "/usr/src/app"},
+		{MountWorkdir, "/srv/app/", "/srv/app"},
+		{MountWorkdir, "", DefaultMountPath},  // image sets no WORKDIR
+		{MountWorkdir, "/", DefaultMountPath}, // never over the whole filesystem
+		{"/src", "/app", "/src"},
+		{DefaultMountPath, "/whatever", DefaultMountPath},
+	}
+	for _, c := range cases {
+		if got := mountTarget(c.setting, c.workdir); got != c.want {
+			t.Errorf("mountTarget(%q, %q) = %q, want %q", c.setting, c.workdir, got, c.want)
+		}
+	}
+}
+
+func TestMountSettingOnlyForApps(t *testing.T) {
+	app := &Project{Runtime: RuntimeApp, Mount: MountNone}
+	if app.MountSetting() != MountNone || mountLabelValue(app) != MountNone {
+		t.Errorf("app: setting %q, label %q, want none", app.MountSetting(), mountLabelValue(app))
+	}
+	// An app created before this setting existed keeps /app.
+	if got := (&Project{Runtime: RuntimeApp}).MountSetting(); got != DefaultMountPath {
+		t.Errorf("app without a label: %q, want %s", got, DefaultMountPath)
+	}
+	for _, rt := range []string{"", RuntimePHP, RuntimeLaravelRust} {
+		p := &Project{Runtime: rt, Mount: MountNone}
+		if p.MountSetting() != DefaultMountPath || mountLabelValue(p) != "" {
+			t.Errorf("runtime %q: setting %q, label %q, want %s and no label", rt, p.MountSetting(), mountLabelValue(p), DefaultMountPath)
+		}
+	}
+}

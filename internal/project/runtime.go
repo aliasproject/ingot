@@ -78,7 +78,7 @@ func (p *Project) RuntimeName() string {
 		return "Laravel for Rust"
 	}
 	if p.IsApp() {
-		return "own image, port " + p.AppPort()
+		return "its own image on port " + p.AppPort()
 	}
 	if p.PHPVersion == "" {
 		return "PHP"
@@ -109,8 +109,8 @@ var laravelRustDepRe = regexp.MustCompile(`^\s*("laravel[-_]rust"|laravel[-_]rus
 
 // DetectRuntime picks a new project's runtime from its root folder:
 //   - a Cargo.toml that depends on laravel-rust is a Laravel for Rust app;
-//   - any sign of PHP (composer.json, or a .php file in the root or public/)
-//     is PHP, even next to a package.json or Dockerfile, as in most
+//   - any sign of PHP (composer.json, or a .php file in the root or a
+//     folder directly under it, such as public/, web/ or htdocs/) is PHP, even next to a package.json or Dockerfile, as in most
 //     Laravel and WordPress projects;
 //   - a Dockerfile or another language's manifest with no PHP in sight is
 //     an app, run from its own image;
@@ -138,18 +138,34 @@ var appMarkers = []string{
 	"pyproject.toml", "requirements.txt", "Gemfile", "mix.exs",
 }
 
-// hasPHP reports whether the project root looks like a PHP project.
+// hasPHP reports whether the project looks like a PHP project: a
+// composer.json, or a .php file in its root or a folder directly under it,
+// wherever its document root is (public/, web/, htdocs/, ...). Dependency
+// and VCS folders don't count: an app's node_modules can hold a stray .php.
 func hasPHP(projectPath string) bool {
 	if _, err := os.Stat(filepath.Join(projectPath, "composer.json")); err == nil {
 		return true
 	}
-	for _, dir := range []string{projectPath, filepath.Join(projectPath, "public")} {
-		if matches, _ := filepath.Glob(filepath.Join(dir, "*.php")); len(matches) > 0 {
+	if matches, _ := filepath.Glob(filepath.Join(projectPath, "*.php")); len(matches) > 0 {
+		return true
+	}
+	entries, err := os.ReadDir(projectPath)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if !e.IsDir() || skipPHPSearch[e.Name()] {
+			continue
+		}
+		if matches, _ := filepath.Glob(filepath.Join(projectPath, e.Name(), "*.php")); len(matches) > 0 {
 			return true
 		}
 	}
 	return false
 }
+
+// skipPHPSearch are folders hasPHP doesn't look in.
+var skipPHPSearch = map[string]bool{".git": true, "node_modules": true, "target": true, "vendor": true}
 
 // dependsOnLaravelRust reports whether the project's Cargo.toml depends on
 // laravel-rust.

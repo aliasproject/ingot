@@ -57,6 +57,10 @@ func TestDetectRuntimeFromFiles(t *testing.T) {
 		{"Laravel with a package.json", []string{"composer.json", "package.json", "Dockerfile"}, RuntimePHP},
 		{"PHP file in the root", []string{"index.php", "package.json"}, RuntimePHP},
 		{"PHP file in public", []string{"public/index.php", "Dockerfile"}, RuntimePHP},
+		{"PHP docroot named web", []string{"web/index.php", "Dockerfile"}, RuntimePHP},
+		{"PHP docroot named htdocs", []string{"htdocs/index.php", "package.json"}, RuntimePHP},
+		{"PHP only in node_modules", []string{"node_modules/pkg/x.php", "package.json"}, RuntimeApp},
+		{"PHP two folders down", []string{"tools/scripts/x.php", "go.mod"}, RuntimeApp},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

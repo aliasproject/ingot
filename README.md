@@ -98,6 +98,7 @@ ingot php [version]         Change PHP version (prebuilt projects only)
 ingot server-root [path]    Change the server root directory
 ingot image [mode]          Switch image mode without recreating from scratch
 ingot port [port]           Show or change the port an app listens on
+ingot mount [setting]       Show or change how an app gets its code
 ```
 
 `ingot image` takes `prebuilt`, `dockerfile`, or `pull` (with a second arg
@@ -229,27 +230,42 @@ for local development), or the app builds `http://` URLs behind Caddy.
 
 ### Apps in other languages
 
-A project with no PHP in it (no `composer.json` and no `.php` file in its root
-or `public/`) but with a `Dockerfile`, `go.mod`, `package.json`, `Cargo.toml`,
+A project with no PHP in it (no `composer.json`, and no `.php` file in its root
+or a folder directly under it, such as `public/`) but with a `Dockerfile`, `go.mod`, `package.json`, `Cargo.toml`,
 `deno.json`, `pyproject.toml`, `requirements.txt`, `Gemfile` or `mix.exs` is
 an app that runs from its own image. On first start Ingot asks whether to
 build the project's Dockerfile or pull an image, and which port the app
-listens on inside its container. It offers the port the Dockerfile or image
-`EXPOSE`s, else 80. If the guess is wrong, the same prompt can run the
-project as PHP instead.
+listens on inside its container. It offers the port the Dockerfile's final
+stage or the image `EXPOSE`s, else 80. If the guess is wrong, the same
+prompt can run the project as PHP instead.
 
 Ingot has no prebuilt images for these languages, and doesn't ask for a PHP
 version or a server root. Change the port later with `ingot port 3000`, which
 recreates the container and points the site, and any share, at the new port.
+`ingot image dockerfile` and `ingot image pull` ask for the port again.
 
 The app gets `PORT` set to its port, which `ingot env set` can't change, so
 an app that reads `PORT` listens in the right place. It needs to listen on
 `0.0.0.0`, not `localhost`, for Caddy to reach it.
 
-As with every project, the project folder is mounted at `/app`, so `ingot exec`
-and a dev server's live reload see your edits. Anything the Dockerfile builds
-into `/app` is hidden by that mount: put build output elsewhere, such as
-`/usr/local/bin`, or run the app from source with a dev server.
+First start also asks how the container gets your code, and `ingot mount`
+changes it later:
+
+- `ingot mount none`: the container runs exactly what the image built, as
+  the image's own user, with nothing mounted. This suits a production-style
+  Dockerfile that compiles a binary or installs dependencies into its
+  working directory. Run `ingot rebuild` to see code changes.
+- `ingot mount workdir`: the project folder is mounted at the image's
+  `WORKDIR` (or `/app` if it sets none), and the container runs as you, so
+  files it writes there stay yours. This suits a dev server that reloads on
+  edits (`air`, `nodemon`, `cargo watch`). The mount hides whatever the image
+  put in that folder, so dependencies come from your folder: run
+  `npm install` and the like there, or with `ingot exec`.
+- `ingot mount /src`: the same, at a path you choose.
+
+A Dockerfile build defaults to `none` and a pulled image to `workdir`. PHP
+and Laravel for Rust projects are always mounted at `/app`, which their
+images expect.
 
 ## Env vars
 

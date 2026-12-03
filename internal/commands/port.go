@@ -46,12 +46,18 @@ func (h *Handler) handlePort(args []string) error {
 	if err := h.projects.ChangePort(port); err != nil {
 		return fmt.Errorf("failed to change port: %w", err)
 	}
-	if err := h.ssl.RetargetPort(proj.Name, port); err != nil {
-		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Failed to point the site at the new port: %v. Run 'ingot cert repair'.\n", err)
-	}
-	if err := h.share.RetargetPort(proj.Name, port); err != nil {
-		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Failed to point the share at the new port: %v. Run 'ingot share stop' and share it again.\n", err)
-	}
+	h.retargetPort(proj.Name, port)
 	fmt.Printf(utils.Colorize("[SUCCESS]", utils.ColorGreen)+" %s now listens on port %s\n", proj.Name, port)
 	return nil
+}
+
+// retargetPort points the project's site and any share at the port its
+// container now listens on, after a recreate that changed it.
+func (h *Handler) retargetPort(name, port string) {
+	if err := h.ssl.RetargetPort(name, port); err != nil {
+		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Failed to point the site at the new port: %v. Run 'ingot cert repair'.\n", err)
+	}
+	if err := h.share.RetargetPort(name, port); err != nil {
+		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Failed to point the share at the new port: %v. Run 'ingot share stop' and share it again.\n", err)
+	}
 }

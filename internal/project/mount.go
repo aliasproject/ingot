@@ -1,0 +1,120 @@
+package project
+
+import (
+	"fmt"
+	"path"
+	"strings"
+)
+
+// How an app project's folder reaches its container, stored in the
+// ingot.project.mount label:
+//   - MountNone: no bind mount at all. The container runs exactly what its
+//     image built (a compiled binary, installed node_modules), so code
+//     changes need `ingot rebuild`.
+//   - MountWorkdir: the folder is bind-mounted at the image's WORKDIR, where
+//     a dev server (air, nodemon, cargo watch) runs and reloads on edits.
+//   - an absolute path: the folder is bind-mounted there.
+//
+// A missing label means DefaultMountPath, which is what PHP, Laravel for
+// Rust and every project created before this setting existed use.
+const (
+	MountNone        = "none"
+	MountWorkdir     = "workdir"
+	DefaultMountPath = "/app"
+	mountLabel       = "ingot.project.mount"
+)
+
+// ValidateMount reports whether setting is a mount setting `ingot mount`
+// accepts, and why not if it isn't.
+func ValidateMount(setting string) error {
+	switch {
+	case setting == MountNone || setting == MountWorkdir:
+		return nil
+	case !strings.HasPrefix(setting, "/"):
+		return fmt.Errorf("'%s' isn't a mount setting: use none, workdir or an absolute path such as /src", setting)
+	case path.Clean(setting) == "/":
+		return fmt.Errorf("the project can't be mounted over the container's whole filesystem")
+	case strings.ContainsAny(setting, ":,"):
+		return fmt.Errorf("a mount path can't contain ':' or ','")
+	}
+	return nil
+}
+
+// MountSetting is the project's mount setting as stored: only an app
+// chooses one, so the others always get DefaultMountPath.
+func (p *Project) MountSetting() string {
+	if p.IsApp() && p.Mount != "" {
+		return p.Mount
+	}
+	return DefaultMountPath
+}
+
+// mountLabelValue is what createContainer stores in the mount label: empty
+// for anything but an app, so those keep reading as DefaultMountPath.
+func mountLabelValue(p *Project) string {
+	if !p.IsApp() {
+		return ""
+	}
+	return p.Mount
+}
+
+// mountTarget is where the project folder is bind-mounted in a container
+// running an image whose WORKDIR is workdir, or "" for no mount.
+func mountTarget(setting, workdir string) string {
+	switch setting {
+	case MountNone:
+		return ""
+	case MountWorkdir:
+		if workdir == "" || path.Clean(workdir) == "/" {
+			return DefaultMountPath
+		}
+		return path.Clean(workdir)
+	default:
+		return path.Clean(setting)
+	}
+}
+
+// DescribeMount says in words where the project folder ends up.
+func (p *Project) DescribeMount() string {
+	switch s := p.MountSetting(); s {
+	case MountNone:
+		return "not mounted: runs what the image built ('ingot rebuild' after changes)"
+	case MountWorkdir:
+		return "mounted at the image's working directory"
+	default:
+		return "mounted at " + s
+	}
+}
+
+// imageWorkdir returns the WORKDIR an image declares, or "" if it declares
+// none or can't be read.
+func (m *Manager) imageWorkdir(image string) string {
+	out, err := m.docker.RunWithOutput("image", "inspect", "--format", "{{.Config.WorkingDir}}", image)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
+// ChangeMount sets how an app project's folder reaches its container and
+// recreates the container, keeping it running or stopped as it was.
+func (m *Manager) ChangeMount(setting string) error {
+	project, err := m.GetCurrentProject()
+	if err != nil {
+		return err
+	}
+	if project.Status == "not initialized" {
+		return fmt.Errorf("project not initialized")
+	}
+	if !project.IsApp() {
+		return fmt.Errorf("'%s' is %s, whose image expects the project at %s", project.Name, project.Kind(), DefaultMountPath)
+	}
+	if err := ValidateMount(setting); err != nil {
+		return err
+	}
+	if project.MountSetting() == setting {
+		return nil
+	}
+	project.Mount = setting
+	return m.recreate(project)
+}

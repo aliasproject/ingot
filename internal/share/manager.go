@@ -2,7 +2,8 @@
 // Tunnels (ingot share).
 //
 // Traffic path: cloudflared (a container on ingot_internal) -> Caddy
-// (http://ingot_proxy:80) -> ingot_php_<project>:80. Each share is one
+// (http://ingot_proxy:80) -> ingot_php_<project>:<port>, the project's port
+// (80, or an app's own; see ssl.Manager.ProjectPort). Each share is one
 // <project>.share.caddyfile vhost in the ingot_vhosts volume, matched on the
 // exact public hostname so it wins over the base Caddyfile's http:// redirect
 // catch-all. That vhost file is the only record of a share: status, list and
@@ -466,7 +467,11 @@ func (m *Manager) teardownTunnel(projectName, mode string) {
 }
 
 func (m *Manager) writeVhost(projectName, host, mode, authLine string) error {
-	vhost := shareVhost(projectName, host, mode, authLine, m.ssl.ProjectPort(projectName))
+	port, err := m.ssl.ProjectPort(projectName)
+	if err != nil {
+		return err
+	}
+	vhost := shareVhost(projectName, host, mode, authLine, port)
 
 	if err := m.docker.WriteFileToVolume(vhostVolume, projectName+vhostSuffix, []byte(vhost)); err != nil {
 		return fmt.Errorf("failed to write share vhost: %w", err)
