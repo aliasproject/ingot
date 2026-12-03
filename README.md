@@ -294,7 +294,9 @@ ingot link 8080     # https://api.test
 - Ingot doesn't run a linked app, so it can't start or stop it: linked
   projects don't sleep, and while nothing answers on the port the address
   shows a page saying the app isn't running.
-- The app can listen on `localhost`, `127.0.0.1`, `::1` or every address.
+- On Linux the app can listen on `localhost`, `127.0.0.1`, `::1` or every
+  address. On Docker Desktop, if the address says the app isn't running
+  while it is, make the app listen on `0.0.0.0`.
 - A folder can't be linked and run by Ingot at once: `ingot start` refuses
   in a linked folder, and `ingot link` in one that has a container.
 

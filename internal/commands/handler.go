@@ -305,8 +305,12 @@ func (h *Handler) handleCertRepair() error {
 	if err != nil {
 		return fmt.Errorf("failed to list projects: %w", err)
 	}
+	links, err := h.ssl.ListLinks()
+	if err != nil {
+		return fmt.Errorf("failed to list linked projects: %w", err)
+	}
 
-	if len(projects) == 0 {
+	if len(projects) == 0 && len(links) == 0 {
 		fmt.Println(utils.Colorize("[INFO]", utils.ColorBlue) + " No projects found")
 		return nil
 	}
@@ -316,7 +320,7 @@ func (h *Handler) handleCertRepair() error {
 		names[i] = p.Name
 	}
 
-	fmt.Printf(utils.Colorize("[RESTARTING]", utils.ColorCyan)+" Repairing SSL/vhost configuration for %d project(s)...\n", len(names))
+	fmt.Printf(utils.Colorize("[RESTARTING]", utils.ColorCyan)+" Repairing SSL/vhost configuration for %d project(s)...\n", len(names)+len(links))
 
 	// The vhosts import the ingot_wake and ingot_empty_500 snippets from the
 	// base Caddyfile; rewrite it first, or a base file from an older ingot
@@ -329,13 +333,23 @@ func (h *Handler) handleCertRepair() error {
 	if repairErr != nil {
 		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: %v\n", repairErr)
 	}
+	// Links too: their certificates, vhosts and relays (one removed by
+	// hand leaves the address saying the app isn't running).
+	repairedLinks, linkErr := h.ssl.RepairLinkVhosts(links)
+	repaired += repairedLinks
+	if linkErr != nil {
+		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: %v\n", linkErr)
+	}
+	if err := h.links.RestartRelays(links); err != nil {
+		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: %v\n", err)
+	}
 
 	fmt.Println(utils.Colorize("[RESTARTING]", utils.ColorCyan) + " Restarting Caddy to apply changes...")
 	if err := h.ssl.RestartCaddy(); err != nil {
 		return fmt.Errorf("failed to restart Caddy: %w", err)
 	}
 
-	fmt.Printf(utils.Colorize("[SUCCESS]", utils.ColorGreen)+" Repaired %d/%d vhost(s), Caddy restarted\n", repaired, len(names))
+	fmt.Printf(utils.Colorize("[SUCCESS]", utils.ColorGreen)+" Repaired %d/%d vhost(s), Caddy restarted\n", repaired, len(names)+len(links))
 	return nil
 }
 
@@ -473,7 +487,11 @@ func (h *Handler) handleStart(args ...string) error {
 	if proj.Status == "not initialized" {
 		// A linked folder already has its .test address; a container
 		// project with the same name would fight it for the vhost.
-		if l, err := h.ssl.ReadLink(proj.Name); err == nil && l != nil {
+		l, err := h.ssl.ReadLink(proj.Name)
+		if err != nil {
+			return err
+		}
+		if l != nil {
 			return fmt.Errorf("'%s' is linked to port %s on this computer. Run 'ingot unlink' first to run it in a container instead", proj.Name, l.Port)
 		}
 	}
@@ -1005,6 +1023,9 @@ func (h *Handler) handleRemove() error {
 	}
 
 	if project.Status == "not initialized" {
+		if l, err := h.ssl.ReadLink(project.Name); err == nil && l != nil {
+			return fmt.Errorf("'%s' is linked to port %s, not run by Ingot. Run 'ingot unlink' to remove the link", project.Name, l.Port)
+		}
 		return fmt.Errorf("no project to remove")
 	}
 

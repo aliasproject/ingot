@@ -7,10 +7,10 @@ import (
 
 func TestLinkHeaderRoundTrip(t *testing.T) {
 	for _, l := range []*Link{
-		{Project: "api", Port: "3000", Path: "/home/me/api", Relay: true},
+		{Project: "api", Port: "3000", Path: "/home/me/api", Relay: true, HTTPS: true},
 		{Project: "web", Port: "5173", Path: "/Users/me/My Projects/web", Relay: false},
 	} {
-		got := parseLink(l.Project, linkVhost(l, true))
+		got := parseLink(l.Project, linkVhost(l))
 		if got == nil || *got != *l {
 			t.Errorf("round trip of %+v gave %+v", l, got)
 		}
@@ -21,7 +21,7 @@ func TestLinkHeaderRoundTrip(t *testing.T) {
 }
 
 func TestLinkVhost(t *testing.T) {
-	relayed := linkVhost(&Link{Project: "api", Port: "3000", Path: "/p", Relay: true}, true)
+	relayed := linkVhost(&Link{Project: "api", Port: "3000", Path: "/p", Relay: true, HTTPS: true})
 	for _, want := range []string{
 		"\napi.test {\n    tls /etc/caddy/ssl/api.test.crt /etc/caddy/ssl/api.test.key\n",
 		"reverse_proxy unix//etc/caddy/links/api.sock {",
@@ -38,7 +38,7 @@ func TestLinkVhost(t *testing.T) {
 		}
 	}
 
-	direct := linkVhost(&Link{Project: "api", Port: "3000", Path: "/p"}, false)
+	direct := linkVhost(&Link{Project: "api", Port: "3000", Path: "/p"})
 	if !strings.Contains(direct, "\nhttp://api.test {\n    reverse_proxy host.docker.internal:3000 {") || strings.Contains(direct, "tls ") {
 		t.Errorf("direct HTTP-only link vhost:\n%s", direct)
 	}
@@ -68,5 +68,18 @@ func TestUpstreamTarget(t *testing.T) {
 	up := (&Link{Project: "api", Port: "3000", Relay: true}).Upstream()
 	if got := up.Target("api"); got != "unix//etc/caddy/links/api.sock" || !up.Linked || up.ShowsEmpty500Page() {
 		t.Errorf("relayed link upstream = %+v, target %q", up, got)
+	}
+}
+
+// ListLinks reads every link's header in one container; docker's own pull
+// messages and unreadable headers are skipped.
+func TestParseLinkListing(t *testing.T) {
+	out := "Unable to find image 'alpine:latest' locally\n" +
+		"api.link.caddyfile\t# ingot link: port=3000 relay=yes https=yes path=/home/me/api\n" +
+		"broken.link.caddyfile\tbroken.test {\n" +
+		"web.link.caddyfile\t# ingot link: port=5173 relay=no https=no path=/p q\n"
+	links := parseLinkListing(out)
+	if len(links) != 2 || links[0].Project != "api" || !links[0].HTTPS || links[1].Path != "/p q" || links[1].URL() != "http://web.test" {
+		t.Fatalf("parseLinkListing = %+v", links)
 	}
 }

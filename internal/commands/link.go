@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aliasproject/ingot/internal/link"
 	"github.com/aliasproject/ingot/internal/project"
 	"github.com/aliasproject/ingot/internal/ssl"
 	"github.com/aliasproject/ingot/internal/utils"
@@ -27,6 +28,11 @@ func (h *Handler) handleLink(args []string) error {
 
 	proj, err := h.projects.GetCurrentProject()
 	if err != nil {
+		return err
+	}
+	// Before creating anything: a certificate for a name that can't be
+	// linked would be left behind.
+	if err := link.ValidateProject(proj.Name); err != nil {
 		return err
 	}
 	if proj.Status != "not initialized" {
@@ -54,6 +60,14 @@ func (h *Handler) handleLink(args []string) error {
 	fmt.Printf(utils.Colorize("[STARTING]", utils.ColorCyan)+" Linking '%s' to port %s on this computer...\n", proj.Name, port)
 	l, err := h.links.Create(proj.Name, proj.Path, port, h.config.EnableSSL)
 	if err != nil {
+		// Creating a link replaces the relay first, so put the old link
+		// back rather than leave the address pointing at nothing.
+		if previous != nil {
+			if _, restoreErr := h.links.Create(previous.Project, previous.Path, previous.Port, previous.HTTPS); restoreErr != nil {
+				return fmt.Errorf("failed to link: %w (and restoring the link to port %s failed: %v)", err, previous.Port, restoreErr)
+			}
+			return fmt.Errorf("failed to link: %w. It's still linked to port %s", err, previous.Port)
+		}
 		return fmt.Errorf("failed to link: %w", err)
 	}
 	if previous != nil && previous.Port != port {
@@ -62,13 +76,15 @@ func (h *Handler) handleLink(args []string) error {
 		}
 	}
 
-	url := "https://" + proj.Name + ".test"
-	if !h.config.EnableSSL {
-		url = "http://" + proj.Name + ".test"
-	}
-	fmt.Printf(utils.Colorize("[SUCCESS]", utils.ColorGreen)+" %s now serves the app on port %s\n", url, port)
+	fmt.Printf(utils.Colorize("[SUCCESS]", utils.ColorGreen)+" %s now serves the app on port %s\n", l.URL(), port)
 	if !listening(port) {
 		fmt.Printf(utils.Colorize("[INFO]", utils.ColorBlue)+" Nothing is listening on port %s yet. Until your app is, the address shows a page saying so.\n", port)
+	}
+	if !l.Relay {
+		// Docker Desktop reaches the host through host.docker.internal,
+		// which on some setups (Windows with WSL 2, for one) can't reach an
+		// app listening only on localhost.
+		fmt.Println(utils.Colorize("[INFO]", utils.ColorBlue) + " If the address says the app isn't running while it is, make the app listen on 0.0.0.0 rather than localhost.")
 	}
 	if h.config.EnableSSL && !h.ssl.IsCertificateInstalled() {
 		fmt.Println(utils.Colorize("[WARNING]", utils.ColorYellow) + " The CA certificate isn't trusted on this machine yet - your browser will show this site as untrusted.")
@@ -106,8 +122,10 @@ func (h *Handler) handleUnlink() error {
 		return fmt.Errorf("'%s' isn't linked", name)
 	}
 
+	// End the share first: once the link is gone, its tunnel and vhost
+	// would be left serving the page saying the app isn't running.
 	if _, err := h.share.Stop(name); err != nil {
-		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Failed to stop sharing: %v\n", err)
+		return fmt.Errorf("failed to stop sharing, so the link was kept: %w", err)
 	}
 	if err := h.links.Remove(name); err != nil {
 		return fmt.Errorf("failed to unlink: %w", err)
@@ -122,15 +140,11 @@ func (h *Handler) handleUnlink() error {
 // printLink shows a linked project in `ingot ls` and `ingot status`, with
 // each line after the first indented by indent.
 func (h *Handler) printLink(l *ssl.Link, indent string) {
-	scheme := "https"
-	if !h.config.EnableSSL {
-		scheme = "http"
-	}
 	state := "app not running"
 	if listening(l.Port) {
 		state = "app running"
 	}
 	fmt.Printf("%sLinked: port %s on this computer (%s)\n", indent, l.Port, state)
 	fmt.Printf("%sPath: %s\n", indent, l.Path)
-	fmt.Printf("%sURL: %s://%s.test\n", indent, scheme, l.Project)
+	fmt.Printf("%sURL: %s\n", indent, l.URL())
 }

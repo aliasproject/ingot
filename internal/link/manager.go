@@ -77,14 +77,24 @@ func isDesktopEngine(operatingSystem string) bool {
 	return strings.Contains(os, "docker desktop") || strings.Contains(os, "orbstack")
 }
 
+// ValidateProject reports whether a folder name can be linked: it becomes
+// a hostname, a file name and a socket path.
+func ValidateProject(project string) error {
+	if !validProject.MatchString(project) {
+		return fmt.Errorf("'%s' can't be a .test address: rename the folder to letters, digits, - and _", project)
+	}
+	return nil
+}
+
 // Create links the project to port on the host, replacing any link it
 // already has, and returns the link. The project's certificate must already
-// exist when https is set.
+// exist when https is set. If it fails, the caller restores an earlier link
+// by creating it again.
 func (m *Manager) Create(project, path, port string, https bool) (*ssl.Link, error) {
-	if !validProject.MatchString(project) {
-		return nil, fmt.Errorf("'%s' can't be a .test address: rename the folder to letters, digits, - and _", project)
+	if err := ValidateProject(project); err != nil {
+		return nil, err
 	}
-	l := &ssl.Link{Project: project, Port: port, Path: path, Relay: m.UsesRelay()}
+	l := &ssl.Link{Project: project, Port: port, Path: path, Relay: m.UsesRelay(), HTTPS: https}
 
 	m.removeRelay(project)
 	if l.Relay {
@@ -92,11 +102,31 @@ func (m *Manager) Create(project, path, port string, https bool) (*ssl.Link, err
 			return nil, err
 		}
 	}
-	if err := m.ssl.WriteLinkVhost(l, https); err != nil {
+	if err := m.ssl.WriteLinkVhost(l); err != nil {
 		m.removeRelay(project)
 		return nil, err
 	}
 	return l, nil
+}
+
+// RestartRelays starts each relayed link's relay afresh, for `cert repair`:
+// it brings back a relay that was removed or broke, without touching the
+// vhosts, which the caller repairs.
+func (m *Manager) RestartRelays(links []*ssl.Link) error {
+	var errs []string
+	for _, l := range links {
+		if !l.Relay {
+			continue
+		}
+		m.removeRelay(l.Project)
+		if err := m.startRelay(l); err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", l.Project, err))
+		}
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("failed to restart %d link relay(s):\n  %s", len(errs), strings.Join(errs, "\n  "))
+	}
+	return nil
 }
 
 // Remove unlinks the project: its relay, socket and vhost. A project that

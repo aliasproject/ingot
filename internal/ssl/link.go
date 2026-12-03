@@ -10,9 +10,9 @@ import (
 
 // A linked project (`ingot link`) is an app running on the host, not in a
 // container Ingot made. Its only record is its vhost, <project>.link.caddyfile
-// in the ingot_vhosts volume, whose first line holds the port and folder:
+// in the ingot_vhosts volume, whose first line holds the link's settings:
 //
-//	# ingot link: port=3000 path=/home/me/api
+//	# ingot link: port=3000 relay=yes https=yes path=/home/me/api
 //
 // The separate suffix keeps it apart from container projects' vhosts, which
 // `cert repair`, `ingot stop` and the rest rewrite, and lets `ingot ls` find
@@ -32,28 +32,47 @@ type Link struct {
 	// Relay is set when requests go through the project's relay container
 	// and its Unix socket, rather than straight to host.docker.internal.
 	Relay bool
+	// HTTPS is set when the vhost serves https:// with the project's
+	// certificate, rather than plain http:// (INGOT_ENABLE_SSL off).
+	HTTPS bool
 }
 
-var linkHeaderRe = regexp.MustCompile(`^# ingot link: port=(\d+)(?: relay=(yes|no))? path=(.*)$`)
+// URL is the link's address.
+func (l *Link) URL() string {
+	if l.HTTPS {
+		return "https://" + l.Project + ".test"
+	}
+	return "http://" + l.Project + ".test"
+}
+
+var linkHeaderRe = regexp.MustCompile(`^# ingot link: port=(\d+) relay=(yes|no) https=(yes|no) path=(.*)$`)
+
+func yesNo(b bool) string {
+	if b {
+		return "yes"
+	}
+	return "no"
+}
 
 // linkHeader is a link vhost's first line.
 func linkHeader(l *Link) string {
-	relay := "no"
-	if l.Relay {
-		relay = "yes"
-	}
-	return fmt.Sprintf("# ingot link: port=%s relay=%s path=%s", l.Port, relay, l.Path)
+	return fmt.Sprintf("# ingot link: port=%s relay=%s https=%s path=%s", l.Port, yesNo(l.Relay), yesNo(l.HTTPS), l.Path)
 }
 
-// parseLink reads a link back from its vhost, or returns nil if the first
-// line isn't a link header.
-func parseLink(project, vhost string) *Link {
-	first, _, _ := strings.Cut(vhost, "\n")
+// parseLinkHeader reads a link back from its vhost's first line, or
+// returns nil if it isn't a link header.
+func parseLinkHeader(project, first string) *Link {
 	m := linkHeaderRe.FindStringSubmatch(strings.TrimRight(first, "\r"))
 	if m == nil {
 		return nil
 	}
-	return &Link{Project: project, Port: m[1], Relay: m[2] == "yes", Path: m[3]}
+	return &Link{Project: project, Port: m[1], Relay: m[2] == "yes", HTTPS: m[3] == "yes", Path: m[4]}
+}
+
+// parseLink reads a link back from its whole vhost.
+func parseLink(project, vhost string) *Link {
+	first, _, _ := strings.Cut(vhost, "\n")
+	return parseLinkHeader(project, first)
 }
 
 // Upstream returns how a vhost reaches the linked app.
@@ -65,7 +84,9 @@ func (l *Link) Upstream() Upstream {
 	return Upstream{Port: l.Port, Linked: true, Dial: dial}
 }
 
-// ReadLink returns the project's link, or nil if it isn't linked.
+// ReadLink returns the project's link, or nil if it isn't linked. A link
+// vhost that can't be read back is an error, not "not linked": treating it
+// as absent would let `ingot start` add a second site for the same address.
 func (m *Manager) ReadLink(project string) (*Link, error) {
 	content, err := m.docker.ReadFileFromVolume("ingot_vhosts", project+LinkVhostSuffix)
 	if err == docker.ErrFileNotFound {
@@ -74,44 +95,86 @@ func (m *Manager) ReadLink(project string) (*Link, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to read the link for %s: %w", project, err)
 	}
-	return parseLink(project, content), nil
+	l := parseLink(project, content)
+	if l == nil {
+		return nil, fmt.Errorf("the link for %s (%s in the ingot_vhosts volume) can't be read. Run 'ingot link <port>' in its folder to rewrite it", project, project+LinkVhostSuffix)
+	}
+	return l, nil
 }
 
-// ListLinks returns every linked project.
+// ListLinks returns every linked project, reading all of their headers with
+// one throwaway container. Link vhosts that can't be read are left out.
 func (m *Manager) ListLinks() ([]*Link, error) {
-	files, err := m.docker.ListVolumeFiles("ingot_vhosts", "*"+LinkVhostSuffix)
+	out, err := m.docker.RunWithOutput("run", "--rm", "-v", "ingot_vhosts:/vhosts:ro", "alpine:latest",
+		"sh", "-c", `cd /vhosts && for f in *`+LinkVhostSuffix+`; do [ -f "$f" ] && printf '%s\t%s\n' "$f" "$(head -n 1 "$f")"; done; true`)
 	if err != nil {
 		return nil, err
 	}
+	return parseLinkListing(out), nil
+}
+
+// parseLinkListing reads ListLinks' "<file>\t<first line>" output. Other
+// lines (docker's own pull messages) are skipped.
+func parseLinkListing(out string) []*Link {
 	var links []*Link
-	for _, file := range files {
-		l, err := m.ReadLink(strings.TrimSuffix(file, LinkVhostSuffix))
-		if err != nil {
-			return nil, err
+	for _, line := range strings.Split(out, "\n") {
+		file, first, ok := strings.Cut(line, "\t")
+		if !ok || !strings.HasSuffix(file, LinkVhostSuffix) {
+			continue
 		}
-		if l != nil {
+		if l := parseLinkHeader(strings.TrimSuffix(file, LinkVhostSuffix), first); l != nil {
 			links = append(links, l)
 		}
 	}
-	return links, nil
+	return links
 }
 
-// WriteLinkVhost writes the link's vhost, HTTPS with the project's
-// certificate or HTTP-only, and reloads Caddy if it's running. A vhost
-// Caddy rejects is removed again, so it can't keep Caddy from starting.
-func (m *Manager) WriteLinkVhost(l *Link, https bool) error {
+// WriteLinkVhost writes the link's vhost and reloads Caddy if it's
+// running. If Caddy rejects it, the vhost the project had before is put
+// back, or the new one removed, so it can't keep Caddy from starting.
+func (m *Manager) WriteLinkVhost(l *Link) error {
 	file := l.Project + LinkVhostSuffix
-	if err := m.docker.WriteFileToVolume("ingot_vhosts", file, []byte(linkVhost(l, https))); err != nil {
+	previous, readErr := m.docker.ReadFileFromVolume("ingot_vhosts", file)
+	if err := m.docker.WriteFileToVolume("ingot_vhosts", file, []byte(linkVhost(l))); err != nil {
 		return fmt.Errorf("failed to write the link vhost: %w", err)
 	}
 	if m.docker.IsContainerRunning("ingot_proxy") {
 		if err := m.reloadCaddy(); err != nil {
-			m.docker.RemoveFileFromVolume("ingot_vhosts", file)
+			if readErr == nil {
+				m.docker.WriteFileToVolume("ingot_vhosts", file, []byte(previous))
+			} else {
+				m.docker.RemoveFileFromVolume("ingot_vhosts", file)
+			}
 			m.reloadCaddy()
 			return fmt.Errorf("Caddy rejected the link: %w", err)
 		}
 	}
 	return nil
+}
+
+// RepairLinkVhosts rewrites each link's vhost from its header, without
+// reloading Caddy (`cert repair` restarts it once afterwards), and makes
+// sure an HTTPS link has its certificate.
+func (m *Manager) RepairLinkVhosts(links []*Link) (int, error) {
+	var errs []string
+	repaired := 0
+	for _, l := range links {
+		if l.HTTPS {
+			if err := m.EnsureCertificate(l.Project + ".test"); err != nil {
+				errs = append(errs, fmt.Sprintf("%s: %v", l.Project, err))
+				continue
+			}
+		}
+		if err := m.docker.WriteFileToVolume("ingot_vhosts", l.Project+LinkVhostSuffix, []byte(linkVhost(l))); err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", l.Project, err))
+			continue
+		}
+		repaired++
+	}
+	if len(errs) > 0 {
+		return repaired, fmt.Errorf("failed to repair %d link(s):\n  %s", len(errs), strings.Join(errs, "\n  "))
+	}
+	return repaired, nil
 }
 
 // RemoveLinkVhost deletes the link's vhost and reloads Caddy if it's
@@ -129,9 +192,9 @@ func (m *Manager) RemoveLinkVhost(project string) error {
 // linkVhost renders a link's site block. It has no ingot_wake import:
 // Ingot doesn't run the app, so it can't start it. ingot_linked answers in
 // its place when the app can't be reached.
-func linkVhost(l *Link, https bool) string {
+func linkVhost(l *Link) string {
 	site, tls := "http://"+l.Project+".test", ""
-	if https {
+	if l.HTTPS {
 		domain := l.Project + ".test"
 		site = domain
 		tls = fmt.Sprintf("    tls /etc/caddy/ssl/%s.crt /etc/caddy/ssl/%s.key\n\n", domain, domain)
