@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -307,7 +308,9 @@ func (h *Handler) handleCertRepair() error {
 	}
 	links, err := h.ssl.ListLinks()
 	if err != nil {
-		return fmt.Errorf("failed to list linked projects: %w", err)
+		// Still repair the container projects.
+		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Couldn't read linked projects, so they aren't repaired: %v\n", err)
+		links = nil
 	}
 	// Whether a link needs a relay depends on the engine, which may have
 	// changed since it was made (Docker Desktop to a native engine).
@@ -348,6 +351,12 @@ func (h *Handler) handleCertRepair() error {
 	}
 	if err := h.links.RestartRelays(links); err != nil {
 		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: %v\n", err)
+	}
+	// Shares follow a link whose relay came or went with the engine.
+	for _, l := range links {
+		if err := h.share.RetargetLink(l.Project, l.Upstream()); err != nil {
+			fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Failed to update %s's share: %v\n", l.Project, err)
+		}
 	}
 
 	fmt.Println(utils.Colorize("[RESTARTING]", utils.ColorCyan) + " Restarting Caddy to apply changes...")
@@ -962,7 +971,11 @@ func (h *Handler) stopProject(manual bool) error {
 	// Before anything else: stopping ends the share, and a linked app isn't
 	// Ingot's to stop.
 	if project.Status == "not initialized" {
-		if l, err := h.ssl.ReadLink(project.Name); err == nil && l != nil {
+		l, err := h.ssl.ReadLink(project.Name)
+		if errors.Is(err, ssl.ErrLinkUnreadable) {
+			return err
+		}
+		if err == nil && l != nil {
 			return fmt.Errorf("'%s' is linked to port %s. Ingot doesn't run the app, so stop or restart it yourself. Run 'ingot unlink' to stop serving it", project.Name, l.Port)
 		}
 	}

@@ -36,6 +36,10 @@ func (h *Handler) handleLink(args []string) error {
 	if err := link.ValidateProject(proj.Name); err != nil {
 		return err
 	}
+	// The path is written into the vhost's first line.
+	if strings.ContainsAny(proj.Path, "\r\n") {
+		return fmt.Errorf("a folder whose path has a line break in it can't be linked")
+	}
 	if proj.Status != "not initialized" {
 		return fmt.Errorf("'%s' is already a project Ingot runs in a container. Run 'ingot rm' first to link it to an app on this computer instead", proj.Name)
 	}
@@ -78,9 +82,13 @@ func (h *Handler) handleLink(args []string) error {
 			}
 			return fmt.Errorf("failed to link: %w. It's still linked to port %s", err, previous.Port)
 		}
+		// Nothing was linked before, so take the new certificate away too.
+		h.ssl.RemoveCertificate(proj.Name + ".test")
 		return fmt.Errorf("failed to link: %w", err)
 	}
-	if previous != nil && previous.Upstream() != l.Upstream() {
+	// Point any share at the link as it is now. A no-op when there's no
+	// share or nothing changed, and the old link may have been unreadable.
+	if previous == nil || previous.Upstream() != l.Upstream() {
 		if err := h.share.RetargetLink(proj.Name, l.Upstream()); err != nil {
 			fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Failed to point the share at the new port: %v. Run 'ingot share stop' and share it again.\n", err)
 		}
