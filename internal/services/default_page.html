@@ -338,7 +338,8 @@
                 gap: 8px;
                 min-height: 44px;
                 padding: 0 12px;
-                border: 0;
+                /* Transparent, but drawn in Windows high contrast mode. */
+                border: 1px solid transparent;
                 border-radius: 6px;
                 background: transparent;
                 color: var(--subtle);
@@ -599,7 +600,7 @@
                 <div class="code">
                     <div class="code-label">
                         <span>shell</span>
-                        <button type="button" class="copy" id="copy" aria-label="Copy ingot start">
+                        <button type="button" class="copy" id="copy">
                             <span class="idle"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h9" /></svg>Copy ingot start</span>
                             <span class="done"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>Copied</span>
                             <span class="fail">Couldn't copy</span>
@@ -638,7 +639,7 @@
         <footer class="pad">
             <span>
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 18l3.2-8.5h12.6l3.2 8.5z" /><path d="M5.7 9.5L8 6h8l2.3 3.5" /></svg>
-                Ingot shows this page for any .test address without a project.
+                Ingot shows this page for any address without a project.
             </span>
             <a href="https://github.com/aliasproject/ingot" target="_blank" rel="noopener">Ingot on GitHub <span aria-hidden="true">↗</span><span class="sr-only"> (opens in a new tab)</span></a>
         </footer>
