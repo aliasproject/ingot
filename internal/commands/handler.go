@@ -121,6 +121,8 @@ func (h *Handler) Execute(args []string) error {
 		return h.handleEnv(commandArgs)
 	case "idle":
 		return h.handleIdle(commandArgs)
+	case "port":
+		return h.handlePort(commandArgs)
 	case "share":
 		return h.handleShare(commandArgs)
 
@@ -469,10 +471,23 @@ func (h *Handler) handleStart(args ...string) error {
 	// first start. Mirrors production Alios's prebuilt/custom-Dockerfile/
 	// custom-pull choice (see project.ImageChoice).
 	var imageChoice project.ImageChoice
-	if proj.Status == "not initialized" {
+	if proj.Status == "not initialized" && proj.IsApp() {
+		choice, err := h.chooseAppImage(proj)
+		if err != nil {
+			return err
+		}
+		if choice.Runtime == project.RuntimeApp {
+			imageChoice = choice
+			proj.Port = choice.Port
+		} else {
+			// Detection was wrong: carry on as a new PHP project.
+			proj.Runtime = project.RuntimePHP
+		}
+	}
+	if proj.Status == "not initialized" && !proj.IsApp() {
 		imageChoice.Runtime = proj.Runtime
 		if !proj.IsPHP() {
-			fmt.Printf(utils.Colorize("[INFO]", utils.ColorBlue)+" Detected a %s app\n", proj.RuntimeName())
+			fmt.Printf(utils.Colorize("[INFO]", utils.ColorBlue)+" Detected %s\n", proj.Kind())
 		}
 
 		useDockerfile := false
@@ -523,7 +538,7 @@ func (h *Handler) handleStart(args ...string) error {
 	// A Laravel for Rust app has no PHP version and no server root: the
 	// binary serves its own public/ folder.
 	if !proj.IsPHP() && len(args) > 0 && project.ValidatePHPVersion(args[0]) {
-		fmt.Printf(utils.Colorize("[INFO]", utils.ColorBlue)+" Ignoring PHP %s: '%s' is a %s app\n", args[0], proj.Name, proj.RuntimeName())
+		fmt.Printf(utils.Colorize("[INFO]", utils.ColorBlue)+" Ignoring PHP %s: '%s' is %s\n", args[0], proj.Name, proj.Kind())
 	}
 	phpVersion := startPHPVersion(proj, imageChoice, args, func() string {
 		return utils.SelectOption("Select PHP Version", project.GetAvailablePHPVersions())
@@ -701,6 +716,67 @@ func promptForBuildArgs(dockerfilePath string) map[string]string {
 	return buildArgs
 }
 
+// chooseAppImage asks, on a new app project's first start, which image to
+// run and which port the app listens on. An app has no prebuilt image, so
+// it's the project's Dockerfile or one to pull. If detection got it wrong,
+// it can run as PHP instead.
+func (h *Handler) chooseAppImage(proj *project.Project) (project.ImageChoice, error) {
+	const (
+		useDockerfile = "Use this project's Dockerfile"
+		pullImage     = "Pull an image"
+		usePHP        = "Run it as a PHP project instead"
+	)
+	fmt.Println(utils.Colorize("[INFO]", utils.ColorBlue) + " No PHP found: this project runs from its own image")
+
+	options := []string{pullImage, usePHP}
+	if project.HasDockerfile(proj.Path) {
+		options = []string{useDockerfile, pullImage, usePHP}
+	}
+
+	choice := project.ImageChoice{Runtime: project.RuntimeApp, ImageType: "custom"}
+	defaultPort := ""
+	switch utils.SelectOption("Which image should it run?", options) {
+	case useDockerfile:
+		dockerfile := filepath.Join(proj.Path, "Dockerfile")
+		choice.ImageSource = "build"
+		choice.DockerfilePath = "Dockerfile"
+		choice.BuildContext = "."
+		choice.BuildArgs = promptForBuildArgs(dockerfile)
+		defaultPort = project.DockerfileExposedPort(dockerfile)
+	case pullImage:
+		choice.ImageSource = "pull"
+		choice.ImageURL = utils.GetInput("Image to pull (e.g. myuser/myimage:tag): ")
+		if choice.ImageURL == "" {
+			return choice, fmt.Errorf("no image specified")
+		}
+		defaultPort = h.projects.ImageExposedPort(choice.ImageURL)
+	default:
+		return project.ImageChoice{Runtime: project.RuntimePHP}, nil
+	}
+
+	choice.Port = promptForPort(defaultPort)
+	return choice, nil
+}
+
+// promptForPort asks which port the app listens on, offering the one its
+// image exposes, else 80, until it gets a valid one.
+func promptForPort(exposed string) string {
+	def := exposed
+	if def == "" {
+		def = project.DefaultPort
+	}
+	for {
+		input := strings.TrimSpace(utils.GetInput(fmt.Sprintf("Port the app listens on inside its container (default: %s): ", def)))
+		if input == "" {
+			return def
+		}
+		if project.ValidatePort(input) {
+			return input
+		}
+		fmt.Println(utils.Colorize("[ERROR]", utils.ColorRed) + " Enter a number from 1 to 65535")
+	}
+}
+
 // handleImage switches the current project's image mode (prebuilt, build
 // from its Dockerfile, or pull a specific image) without needing to remove
 // and recreate the project from scratch - the same switch handleStart offers
@@ -725,6 +801,9 @@ func (h *Handler) handleImage(args []string) error {
 	var imageChoice project.ImageChoice
 	switch mode {
 	case "prebuilt":
+		if proj.IsApp() {
+			return fmt.Errorf("'%s' is %s, and there's no prebuilt one. Use 'ingot image dockerfile' or 'ingot image pull <image>'", proj.Name, proj.Kind())
+		}
 		imageChoice.ImageType = "prebuilt"
 		if !proj.IsPHP() {
 			break
@@ -956,7 +1035,7 @@ func (h *Handler) handlePHPVersion(args []string) error {
 	}
 
 	if !proj.IsPHP() {
-		return fmt.Errorf("'%s' is a %s app, which has no PHP version", proj.Name, proj.RuntimeName())
+		return fmt.Errorf("'%s' is %s, which has no PHP version", proj.Name, proj.Kind())
 	}
 
 	// PHP version only means anything on the prebuilt path - it's just the
@@ -1009,7 +1088,7 @@ func (h *Handler) handleServerRoot(args []string) error {
 	}
 
 	if !proj.IsPHP() {
-		return fmt.Errorf("'%s' is a %s app, which serves its own files and has no server root", proj.Name, proj.RuntimeName())
+		return fmt.Errorf("'%s' is %s, which serves its own files and has no server root", proj.Name, proj.Kind())
 	}
 
 	// Get current server root from config
@@ -1558,7 +1637,8 @@ USAGE:
 
 COMMANDS:
   Project Management:
-    start [version]    Start project (with optional PHP version; an existing project keeps its own)
+    start [version]    Start project (with optional PHP version; an existing project keeps its own).
+                        A project with no PHP runs from its own Dockerfile or image
     stop               Stop the current project until the next start
     restart            Restart the current project
     rebuild            Force-recreate the container from a fresh image
@@ -1569,6 +1649,7 @@ COMMANDS:
     php [version]      Change PHP version
     server-root [path] Change server root path
     image [mode]       Switch image mode: prebuilt, dockerfile, or pull
+    port [port]        Show or change the port an app runs on in its container
     env list           Show env vars injected into the container
     env set K=V ...    Set one or more env vars (recreates the container)
     env unset K ...    Remove one or more env vars (recreates the container)
@@ -1619,6 +1700,7 @@ EXAMPLES:
   ingot server-root public # Change server root to 'public' directory
   ingot image prebuilt     # Switch back to the prebuilt image
   ingot image dockerfile   # Switch to building from the project's Dockerfile
+  ingot port 3000          # The app in this project's image listens on 3000
   ingot env set APP_DEBUG=true DB_HOST=ingot_mysql  # Inject env vars
   ingot env unset APP_DEBUG # Remove an env var
   ingot share              # Get a public URL for the current project

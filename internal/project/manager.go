@@ -83,6 +83,11 @@ type Project struct {
 	// INGOT_IDLE_TIMEOUT, "off" to never stop it, or its own timeout.
 	Idle string
 
+	// Port is the port an app project (RuntimeApp) listens on, from the
+	// ingot.project.port label (`ingot port`). Empty means DefaultPort; see
+	// AppPort, which every reader should use.
+	Port string
+
 	// rebuildImage makes createContainer build a Dockerfile project's image
 	// even though one already exists (Rebuild, ChangeImage). Other recreates
 	// (env, idle, PHP version, server root) reuse it, so they never prompt
@@ -109,6 +114,7 @@ type ImageChoice struct {
 	BuildArgs      map[string]string
 	Framework      string
 	Runtime        string
+	Port           string
 }
 
 // GetCurrentProject returns the current project based on working directory
@@ -199,6 +205,7 @@ func (m *Manager) GetCurrentProject() (*Project, error) {
 		Runtime:        runtime,
 		Env:            env,
 		Idle:           info.Labels[idle.IdleLabel],
+		Port:           info.Labels[idle.PortLabel],
 	}, nil
 }
 
@@ -400,6 +407,9 @@ func (m *Manager) Start(phpVersion string, imageChoice ImageChoice, serverRoot .
 	}
 	if imageChoice.Framework != "" {
 		project.Framework = imageChoice.Framework
+	}
+	if imageChoice.Port != "" {
+		project.Port = imageChoice.Port
 	}
 
 	// Check if container exists
@@ -789,6 +799,7 @@ func (m *Manager) List() ([]*Project, error) {
 			Path:       info.Labels["ingot.project.path"],
 			PHPVersion: phpVersion,
 			Runtime:    runtime,
+			Port:       info.Labels[idle.PortLabel],
 			Status:     status,
 			Container:  containerName,
 			URL:        fmt.Sprintf("https://%s.test", name),
@@ -1058,6 +1069,9 @@ func (m *Manager) resolveImage(project *Project) (string, error) {
 			return "", fmt.Errorf("project has image_type=custom but no image_source set")
 		}
 	default: // "prebuilt"
+		if project.IsApp() {
+			return "", fmt.Errorf("an app runs from its own image: use 'ingot image dockerfile' or 'ingot image pull <image>'")
+		}
 		image := m.ImageReference(project)
 		if err := m.pullOrUseLocal(image); err != nil {
 			return "", err
@@ -1235,6 +1249,7 @@ func (m *Manager) createContainer(project *Project) error {
 			runtimeLabel:                    project.Runtime,
 			envLabel:                        serializeEnv(project.Env),
 			idle.IdleLabel:                  project.Idle,
+			idle.PortLabel:                  appPortLabel(project),
 		},
 		DNS: dnsServers,
 	}

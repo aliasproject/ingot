@@ -36,7 +36,7 @@ func TestSwapVhostEndingMatchesWholeLine(t *testing.T) {
 // The empty-500 import has to sit inside reverse_proxy (handle_response is
 // one of its subdirectives), and must survive an ingot stop/start round trip.
 func TestCaddyVhostImportsEmpty500InsideReverseProxy(t *testing.T) {
-	vhost := caddyVhost("shop", "shop.test", false)
+	vhost := caddyVhost("shop", "shop.test", "80", false)
 	proxy := strings.Index(vhost, "reverse_proxy ingot_php_shop:80 {")
 	imp := strings.Index(vhost, "        "+Empty500Import+"shop\n    }\n")
 	wake := strings.Index(vhost, "    "+wakeImport+"shop\n")
@@ -51,7 +51,28 @@ func TestCaddyVhostImportsEmpty500InsideReverseProxy(t *testing.T) {
 	if back, _ := swapVhostEnding(stopped, "shop", false); back != vhost {
 		t.Fatalf("start didn't restore the vhost:\n%s", back)
 	}
-	if got := caddyVhost("shop", "shop.test", true); got != stopped {
+	if got := caddyVhost("shop", "shop.test", "80", true); got != stopped {
 		t.Fatalf("stopped vhost differs from a swapped one:\n%s", got)
+	}
+}
+
+func TestCaddyVhostUsesPort(t *testing.T) {
+	if vhost := caddyVhost("api", "api.test", "3000", false); !strings.Contains(vhost, "reverse_proxy ingot_php_api:3000 {") {
+		t.Fatalf("vhost doesn't proxy to port 3000:\n%s", vhost)
+	}
+}
+
+func TestRetargetUpstream(t *testing.T) {
+	vhost := caddyVhost("shop", "shop.test", "80", true)
+	moved := RetargetUpstream(vhost, "shop", "3000")
+	if want := caddyVhost("shop", "shop.test", "3000", true); moved != want {
+		t.Fatalf("retargeted vhost differs from one written for 3000 (stop kept):\n%s", moved)
+	}
+	if got := RetargetUpstream(shopVhost, "shop", "8080"); !strings.Contains(got, "ingot_php_shop:8080\n") {
+		t.Fatalf("upstream at the end of a line wasn't retargeted:\n%s", got)
+	}
+	// "sho" is a prefix of "shop": retargeting it must leave shop alone.
+	if got := RetargetUpstream(vhost, "sho", "3000"); got != vhost {
+		t.Fatalf("prefix project changed another vhost:\n%s", got)
 	}
 }

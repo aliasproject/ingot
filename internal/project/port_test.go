@@ -1,0 +1,58 @@
+package project
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestValidatePort(t *testing.T) {
+	for port, want := range map[string]bool{
+		"80": true, "3000": true, "1": true, "65535": true,
+		"0": false, "65536": false, "": false, "-1": false, "08": false, "3000/tcp": false, " 80": false, "http": false,
+	} {
+		if got := ValidatePort(port); got != want {
+			t.Errorf("ValidatePort(%q) = %v, want %v", port, got, want)
+		}
+	}
+}
+
+func TestDockerfileExposedPort(t *testing.T) {
+	cases := []struct{ name, dockerfile, want string }{
+		{"none", "FROM golang:1.25\nCMD [\"air\"]\n", ""},
+		{"plain", "FROM node:24\nEXPOSE 3000\n", "3000"},
+		{"lowercase with protocol", "FROM node:24\nexpose 8080/tcp\n", "8080"},
+		{"first TCP of several", "FROM x\nEXPOSE 53/udp 4000 5000\n", "4000"},
+		{"only UDP", "FROM x\nEXPOSE 53/udp\n", ""},
+		{"build arg", "FROM x\nARG PORT=3000\nEXPOSE $PORT\n", ""},
+		{"first EXPOSE wins", "FROM x AS build\nEXPOSE 9000\nFROM y\nEXPOSE 3000\n", "9000"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "Dockerfile")
+			if err := os.WriteFile(path, []byte(c.dockerfile), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if got := DockerfileExposedPort(path); got != c.want {
+				t.Errorf("DockerfileExposedPort = %q, want %q", got, c.want)
+			}
+		})
+	}
+	if got := DockerfileExposedPort(filepath.Join(t.TempDir(), "missing")); got != "" {
+		t.Errorf("missing Dockerfile = %q, want empty", got)
+	}
+}
+
+func TestLowestExposedPort(t *testing.T) {
+	for raw, want := range map[string]string{
+		`{"8080/tcp":{},"3000/tcp":{},"53/udp":{}}`: "3000",
+		`{"53/udp":{}}`: "",
+		`null`:          "",
+		`{}`:            "",
+		`not json`:      "",
+	} {
+		if got := lowestExposedPort(raw); got != want {
+			t.Errorf("lowestExposedPort(%s) = %q, want %q", raw, got, want)
+		}
+	}
+}

@@ -451,6 +451,11 @@ func (h *Handler) doctorProject(r *doctorReport, registryOK bool) {
 
 	if proj.Status == "not initialized" {
 		r.info("Not initialized in this directory (%s)", proj.Path)
+		if proj.IsApp() {
+			r.ok("No PHP found: 'ingot start' runs it from its own Dockerfile or an image you name")
+			r.info("Run 'ingot start' to create it")
+			return
+		}
 		if !proj.IsPHP() {
 			r.ok("Detected runtime: %s", proj.RuntimeName())
 		} else if proj.Framework == "" {
