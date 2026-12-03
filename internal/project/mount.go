@@ -24,6 +24,15 @@ const (
 	mountLabel       = "ingot.project.mount"
 )
 
+// NormalizeMount returns a mount setting in the form it's stored and
+// compared in: an absolute path cleaned, so /src/ and /src are the same.
+func NormalizeMount(setting string) string {
+	if strings.HasPrefix(setting, "/") {
+		return path.Clean(setting)
+	}
+	return setting
+}
+
 // ValidateMount reports whether setting is a mount setting `ingot mount`
 // accepts, and why not if it isn't.
 func ValidateMount(setting string) error {
@@ -102,14 +111,14 @@ func (p *Project) DescribeMount() string {
 	}
 }
 
-// imageWorkdir returns the WORKDIR an image declares, or "" if it declares
-// none or can't be read.
-func (m *Manager) imageWorkdir(image string) string {
+// imageWorkdir returns the WORKDIR an image declares, "" if it declares
+// none, or an error if the image can't be read.
+func (m *Manager) imageWorkdir(image string) (string, error) {
 	out, err := m.docker.RunWithOutput("image", "inspect", "--format", "{{.Config.WorkingDir}}", image)
 	if err != nil {
-		return ""
+		return "", err
 	}
-	return strings.TrimSpace(out)
+	return strings.TrimSpace(out), nil
 }
 
 // ChangeMount sets how an app project's folder reaches its container and
@@ -128,6 +137,7 @@ func (m *Manager) ChangeMount(setting string) error {
 	if err := ValidateMount(setting); err != nil {
 		return err
 	}
+	setting = NormalizeMount(setting)
 	if project.MountSetting() == setting {
 		return nil
 	}

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/aliasproject/ingot/internal/idle"
 )
 
 // Runtimes a project can run on, stored in the ingot.project.runtime label.
@@ -26,7 +28,7 @@ const (
 // before ports existed has.
 const DefaultPort = "80"
 
-const runtimeLabel = "ingot.project.runtime"
+const runtimeLabel = idle.RuntimeLabel
 
 // LaravelRustImage is the prebuilt dev image for Laravel for Rust projects:
 // the Rust toolchain, Node and the laravel CLI, running `laravel dev` against

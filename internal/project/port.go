@@ -121,8 +121,13 @@ func preferredExposedPort(raw string) string {
 // preferredPort picks the likeliest web port from an image's exposed ports,
 // which Docker keeps unordered: 80, else 8080, else the lowest from 1024
 // up (dev servers listen there; 22 or 25 next to them is SSH or mail),
-// else the lowest.
+// else the lowest. TLS ports (443, 8443) only count if there's nothing
+// else, since Caddy speaks plain HTTP to the container.
 func preferredPort(ports []int) int {
+	plain := slices.DeleteFunc(slices.Clone(ports), func(p int) bool { return p == 443 || p == 8443 })
+	if len(plain) > 0 {
+		ports = plain
+	}
 	sort.Ints(ports)
 	for _, want := range []int{80, 8080} {
 		if slices.Contains(ports, want) {

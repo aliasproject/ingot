@@ -20,6 +20,9 @@ const (
 	ProjectLabel = "ingot.project.name"
 	IdleLabel    = "ingot.project.idle"
 	PortLabel    = "ingot.project.port"
+	// RuntimeLabel holds the project's runtime; "app" is one that runs from
+	// its own image (project.RuntimeApp).
+	RuntimeLabel = "ingot.project.runtime"
 )
 
 // Container is the part of a container's state the service needs.

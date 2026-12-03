@@ -260,7 +260,7 @@ func (m *Manager) updateVhostToHTTP(projectName string) error {
 	// Create HTTP-only vhost configuration - no tls directive, so Caddy serves
 	// this site block in plaintext instead of attempting automatic HTTPS (which
 	// can't work for .test domains anyway; see createCaddyVhost).
-	port, err := m.ProjectPort(projectName)
+	up, err := m.ProjectUpstream(projectName)
 	if err != nil {
 		return err
 	}
@@ -270,13 +270,11 @@ func (m *Manager) updateVhostToHTTP(projectName string) error {
         header_up Host {host}
         header_up X-Real-IP {remote}
         header_up X-Forwarded-For {remote}
-        header_up X-Forwarded-Proto {scheme}
-
-        `+Empty500Import+`%s
+        header_up X-Forwarded-Proto {scheme}%s
     }
     `+ending+`%s
 }
-`, projectName, projectName, port, projectName, projectName)
+`, projectName, projectName, up.Port, Empty500Block(projectName, up.App), projectName)
 
 	// Write HTTP vhost configuration to volume
 	if err := m.docker.WriteFileToVolume("ingot_vhosts", projectName+".caddyfile", []byte(httpVhostConfig)); err != nil {
@@ -520,11 +518,11 @@ func (m *Manager) copyCAToTempFile(tmpPath string) error {
 // handles WebSocket upgrade automatically, so neither needs the manual
 // resolver/upgrade-header wiring the old nginx vhost required.
 func (m *Manager) createCaddyVhost(projectName, domain string, stopped bool) error {
-	port, err := m.ProjectPort(projectName)
+	up, err := m.ProjectUpstream(projectName)
 	if err != nil {
 		return err
 	}
-	vhostConfig := caddyVhost(projectName, domain, port, stopped)
+	vhostConfig := caddyVhost(projectName, domain, up, stopped)
 
 	// Write directly to the ingot_vhosts volume rather than docker exec-ing into
 	// the Caddy container, so vhosts can be written/repaired even when Caddy isn't
@@ -535,28 +533,48 @@ func (m *Manager) createCaddyVhost(projectName, domain string, stopped bool) err
 	return m.docker.WriteFileToVolume("ingot_vhosts", projectName+".caddyfile", []byte(vhostConfig))
 }
 
-// ProjectPort is the port the project's server listens on in its container,
-// from the port label createContainer writes. A project without one (PHP,
-// Laravel for Rust, or one created before ports existed) listens on 80, as
-// does a name with no container, whose vhost has nothing to reach anyway.
-// Any other failure to read the container is an error: guessing 80 would
-// silently break an app on another port.
-func (m *Manager) ProjectPort(projectName string) (string, error) {
+// Upstream is what a vhost needs to know about the project it proxies to.
+type Upstream struct {
+	// Port the project's server listens on in its container.
+	Port string
+	// App is set for a project that runs from its own image
+	// (project.RuntimeApp). Its vhosts don't swap an empty 500 for Ingot's
+	// page, which talks about PHP: an app's API can send one on purpose.
+	App bool
+}
+
+// ProjectUpstream reads a project's Upstream from the labels
+// createContainer writes. A project without a port label (PHP, Laravel for
+// Rust, or one created before ports existed) listens on 80, as does a name
+// with no container, whose vhost has nothing to reach anyway. Any other
+// failure to read the container is an error: guessing 80 would silently
+// break an app on another port.
+func (m *Manager) ProjectUpstream(projectName string) (Upstream, error) {
 	info, err := m.docker.InspectContainer("ingot_php_" + projectName)
 	if err == docker.ErrContainerNotFound {
-		return "80", nil
+		return Upstream{Port: "80"}, nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("failed to read the project's port: %w", err)
+		return Upstream{}, fmt.Errorf("failed to read the project's port: %w", err)
 	}
-	if info.Labels[idle.PortLabel] == "" {
-		return "80", nil
+	up := Upstream{Port: info.Labels[idle.PortLabel], App: info.Labels[idle.RuntimeLabel] == "app"}
+	if up.Port == "" {
+		up.Port = "80"
 	}
-	return info.Labels[idle.PortLabel], nil
+	return up, nil
+}
+
+// Empty500Block is the end of a project's reverse_proxy block in project
+// and share vhosts: the Empty500Import line, or nothing for an app.
+func Empty500Block(projectName string, app bool) string {
+	if app {
+		return ""
+	}
+	return "\n\n        " + Empty500Import + projectName
 }
 
 // caddyVhost renders the site block createCaddyVhost writes.
-func caddyVhost(projectName, domain, port string, stopped bool) string {
+func caddyVhost(projectName, domain string, up Upstream, stopped bool) string {
 	ending := wakeImport
 	if stopped {
 		ending = stoppedImport
@@ -569,14 +587,12 @@ func caddyVhost(projectName, domain, port string, stopped bool) string {
         header_up Host {host}
         header_up X-Real-IP {remote}
         header_up X-Forwarded-For {remote}
-        header_up X-Forwarded-Proto {scheme}
-
-        `+Empty500Import+`%s
+        header_up X-Forwarded-Proto {scheme}%s
     }
 
     `+ending+`%s
 }
-`, domain, domain, domain, projectName, port, projectName, projectName)
+`, domain, domain, domain, projectName, up.Port, Empty500Block(projectName, up.App), projectName)
 }
 
 // Each project vhost ends with exactly one of these lines; see the
@@ -589,6 +605,7 @@ const (
 // Empty500Import goes inside a project's reverse_proxy block, in project and
 // share vhosts alike: it swaps an empty 500 from the app for a page that
 // points at the logs (the ingot_empty_500 snippet in services.baseCaddyfile).
+// App projects leave it out; see Upstream.App.
 const Empty500Import = "import ingot_empty_500 "
 
 // SetProjectStopped switches a project's vhost between waking it on a visit
@@ -645,7 +662,9 @@ func (m *Manager) RetargetPort(projectName, port string) error {
 	}
 	if m.docker.IsContainerRunning("ingot_proxy") {
 		if err := m.reloadCaddy(); err != nil {
-			m.docker.WriteFileToVolume("ingot_vhosts", file, []byte(content))
+			if restoreErr := m.docker.WriteFileToVolume("ingot_vhosts", file, []byte(content)); restoreErr != nil {
+				return fmt.Errorf("Caddy rejected the change (%v), and restoring the old vhost failed: %w", err, restoreErr)
+			}
 			return fmt.Errorf("Caddy rejected the change: %w", err)
 		}
 	}

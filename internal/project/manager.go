@@ -1249,9 +1249,12 @@ func (m *Manager) createContainer(project *Project) error {
 	// its image chose, which is what the image was built and tested with.
 	target := mountTarget(project.MountSetting(), "")
 	if project.MountSetting() == MountWorkdir {
-		workdir := m.imageWorkdir(image)
+		workdir, err := m.imageWorkdir(image)
 		target = mountTarget(MountWorkdir, workdir)
-		if target != path.Clean(workdir) {
+		switch {
+		case err != nil:
+			fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Couldn't read %s's working directory (%v), so the project is mounted at %s. If its server runs elsewhere, use 'ingot mount <path>'.\n", image, err, target)
+		case target != path.Clean(workdir):
 			fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" %s sets no working directory, so the project is mounted at %s. If its server runs elsewhere, use 'ingot mount <path>'.\n", image, target)
 		}
 	}

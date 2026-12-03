@@ -817,7 +817,11 @@ func (h *Handler) handleImage(args []string) error {
 	if len(args) > 0 {
 		mode = args[0]
 	} else {
-		mode = utils.SelectOption("Switch to which image mode?", []string{"prebuilt", "dockerfile", "pull"})
+		modes := []string{"prebuilt", "dockerfile", "pull"}
+		if proj.IsApp() {
+			modes = []string{"dockerfile", "pull"} // an app has no prebuilt image
+		}
+		mode = utils.SelectOption("Switch to which image mode?", modes)
 	}
 
 	var imageChoice project.ImageChoice

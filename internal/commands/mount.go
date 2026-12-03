@@ -38,6 +38,7 @@ func (h *Handler) handleMount(args []string) error {
 	if err := project.ValidateMount(setting); err != nil {
 		return err
 	}
+	setting = project.NormalizeMount(setting)
 	if setting == proj.MountSetting() {
 		fmt.Printf("%s: already %s\n", proj.Name, proj.DescribeMount())
 		return nil

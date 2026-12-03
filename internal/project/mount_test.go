@@ -72,3 +72,11 @@ func TestHostUserOnlyWhenMounted(t *testing.T) {
 		t.Error("a PHP project shouldn't get HOME")
 	}
 }
+
+func TestNormalizeMount(t *testing.T) {
+	for in, want := range map[string]string{"/src/": "/src", "/src//app/../app": "/src/app", "none": "none", "workdir": "workdir"} {
+		if got := NormalizeMount(in); got != want {
+			t.Errorf("NormalizeMount(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
