@@ -30,8 +30,8 @@ labels.
 - Shared DNS so `*.test` resolves without touching `/etc/hosts`
 - A branded "No project here" page for any `*.test` domain that isn't running,
   instead of a bare connection error
-- An Ingot error page, pointing at `ingot logs`, when a PHP project dies
-  with no output, instead of the browser's blank "HTTP ERROR 500"
+- An Ingot error page, pointing at `ingot logs`, when a PHP or Laravel for
+  Rust project dies with no output, instead of the browser's blank "HTTP ERROR 500"
 - Optional MySQL/PostgreSQL, and Mailpit for email testing
 - Automatic WordPress detection for PHP (extra extensions, hardening,
   live-reload)
@@ -85,7 +85,8 @@ only what applies to it:
   use it, use the prebuilt Ingot image, or pull a different image), then the
   PHP version (prebuilt only; your own image brings its own) and the server
   root (defaults to `/app/public`).
-- **Laravel for Rust:** how to build the image. See
+- **Laravel for Rust:** how to build the image (only if the project has a
+  `Dockerfile`; otherwise it uses the Laravel for Rust dev image). See
   [Laravel for Rust](#laravel-for-rust).
 - **Any other app:** whether to build its Dockerfile or pull an image, the
   port it listens on, and how it gets your code. See
@@ -115,7 +116,7 @@ ingot list / ls          List every project
 ```
 ingot php [version]         Change the PHP version (PHP, prebuilt image only)
 ingot server-root [path]    Change the server root directory (PHP only)
-ingot image [mode]          Switch image mode without recreating from scratch
+ingot image [mode]          Switch image mode without recreating from scratch (prebuilt is PHP and Laravel for Rust only)
 ingot port [port]           Show or change the port an app listens on
 ingot mount [setting]       Show or change how an app gets its code
 ingot link <port>           Serve an app running on this computer here
@@ -404,9 +405,10 @@ on the CLI itself.
 **SSL warnings in the browser** — `ingot cert verify`, then `ingot cert
 repair` if the CA isn't installed.
 
-**"The app returned an empty error"** — Ingot reached a PHP project, but PHP
-failed before printing anything. `ingot logs` shows the error; a missing
-`vendor/` (`composer install`) or `.env`/`APP_KEY` is the usual cause.
+**"The app returned an empty error"** — Ingot reached a PHP or Laravel for
+Rust project, but the app failed before printing anything. `ingot logs`
+shows the error. For PHP, a missing `vendor/` (`composer install`) or
+`.env`/`APP_KEY` is the usual cause.
 Projects set up by an older ingot get this page after `ingot cert repair` or
 the next `ingot start`; an active share gets it after `ingot share stop`
 and `ingot share`.

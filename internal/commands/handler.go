@@ -1787,7 +1787,8 @@ COMMANDS:
     remove             Remove the current project
     status             Show project status
     list               List all projects
-    image [mode]       Switch image mode: prebuilt, dockerfile, or pull
+    image [mode]       Switch image mode: dockerfile, pull, or prebuilt
+                        (PHP and Laravel for Rust only)
     link <port>        Serve an app running on this computer at this
                         folder's .test address
     unlink             Stop serving the linked app
