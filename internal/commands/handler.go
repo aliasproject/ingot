@@ -444,7 +444,7 @@ func (h *Handler) handleUpdate() error {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
-		fmt.Println(utils.Colorize("[WARNING]", utils.ColorYellow) + " Warning: Couldn't refresh the proxy's config and pages for the new version. Run 'ingot global restart'.")
+		fmt.Println(utils.Colorize("[WARNING]", utils.ColorYellow) + " Warning: Couldn't refresh the proxy's config and pages for the new version. Run 'ingot global refresh', or 'ingot global restart' if that fails too.")
 	}
 	return nil
 }

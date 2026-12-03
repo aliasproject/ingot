@@ -1,6 +1,7 @@
 package services
 
 import (
+	"errors"
 	"fmt"
 	"github.com/aliasproject/ingot/internal/utils"
 	"net"
@@ -270,7 +271,8 @@ func (m *Manager) Start() error {
 // vhosts; mounting ingot_vhosts at /etc/caddy replaces that entirely, so this
 // file must exist in the volume (even empty of any project) or Caddy has
 // nothing to run.
-// Rewritten on every start, and before `cert repair` rewrites vhosts, so it
+// Rewritten on every start, by `global refresh` (which `ingot update` runs),
+// and before `cert repair` rewrites vhosts, so it
 // can't drift from what those vhosts expect (the ingot_wake and
 // ingot_empty_500 snippets).
 func (m *Manager) WriteBaseConfig() error {
@@ -296,14 +298,19 @@ func (m *Manager) WriteBaseConfig() error {
 // them; the update runs this through the new binary. It reports false, and
 // writes nothing, when global services were never set up.
 func (m *Manager) Refresh() (bool, error) {
-	if !m.docker.ContainerExists("ingot_proxy") {
+	proxy, err := m.docker.InspectContainer("ingot_proxy")
+	if errors.Is(err, docker.ErrContainerNotFound) {
 		return false, nil
+	}
+	if err != nil {
+		// Docker unreachable, say: report it, don't claim there's no setup.
+		return false, fmt.Errorf("failed to check the proxy container: %w", err)
 	}
 	if err := m.WriteBaseConfig(); err != nil {
 		return false, err
 	}
 	// A stopped proxy reads the new files when it next starts.
-	if m.docker.IsContainerRunning("ingot_proxy") {
+	if proxy.State == "running" {
 		if err := m.ssl.ReloadCaddy(); err != nil {
 			return false, fmt.Errorf("failed to reload Caddy: %w", err)
 		}
