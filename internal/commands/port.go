@@ -20,6 +20,9 @@ func (h *Handler) handlePort(args []string) error {
 		return err
 	}
 	if proj.Status == "not initialized" {
+		if l, err := h.ssl.ReadLink(proj.Name); err == nil && l != nil {
+			return fmt.Errorf("'%s' is linked to port %s on this computer. Run 'ingot link <port>' to change it", proj.Name, l.Port)
+		}
 		return fmt.Errorf("project not initialized. Run 'ingot start' first")
 	}
 	if len(args) == 0 {

@@ -8,6 +8,7 @@ import (
 	"github.com/aliasproject/ingot/internal/idle"
 	"github.com/aliasproject/ingot/internal/project"
 	"github.com/aliasproject/ingot/internal/services"
+	"github.com/aliasproject/ingot/internal/ssl"
 	"github.com/aliasproject/ingot/internal/utils"
 )
 
@@ -133,10 +134,11 @@ func (h *Handler) hintVhostsWithoutWake() {
 	// Output can include docker's own pull messages, so count only file
 	// names. Share vhosts are skipped: cert repair doesn't rewrite them (a new
 	// share after `ingot share stop` does), so counting them would repeat the hint.
+	// Link vhosts end with ingot_linked instead: Ingot can't wake a linked app.
 	n := 0
 	for _, line := range strings.Split(output, "\n") {
 		line = strings.TrimSpace(line)
-		if strings.HasSuffix(line, ".caddyfile") && !strings.HasSuffix(line, ".share.caddyfile") {
+		if strings.HasSuffix(line, ".caddyfile") && !strings.HasSuffix(line, ".share.caddyfile") && !strings.HasSuffix(line, ssl.LinkVhostSuffix) {
 			n++
 		}
 	}

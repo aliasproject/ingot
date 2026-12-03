@@ -19,3 +19,10 @@ var defaultPage []byte
 //
 //go:embed empty_500.html
 var empty500Page []byte
+
+// appDownPage is what a linked project's address (`ingot link`) shows when
+// nothing answers on its port (the ingot_link_page snippet in
+// baseCaddyfile), filled in by Caddy's templates handler like empty500Page.
+//
+//go:embed app_down.html
+var appDownPage []byte

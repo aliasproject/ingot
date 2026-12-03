@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/aliasproject/ingot/internal/config"
 	"github.com/aliasproject/ingot/internal/docker"
+	"github.com/aliasproject/ingot/internal/link"
 	"github.com/aliasproject/ingot/internal/project"
 	"github.com/aliasproject/ingot/internal/services"
 	"github.com/aliasproject/ingot/internal/share"
@@ -26,6 +28,7 @@ type Handler struct {
 	services *services.Manager
 	ssl      *ssl.Manager
 	share    *share.Manager
+	links    *link.Manager
 	updater  *updater.Updater
 }
 
@@ -39,6 +42,7 @@ func NewHandler(dockerClient *docker.Client, cfg *config.Config) *Handler {
 		services: services.NewManager(dockerClient, sslManager),
 		ssl:      sslManager,
 		share:    share.NewManager(dockerClient, cfg, sslManager),
+		links:    link.NewManager(dockerClient, sslManager, services.CaddyImage),
 		updater:  updater.New(),
 	}
 }
@@ -125,6 +129,10 @@ func (h *Handler) Execute(args []string) error {
 		return h.handlePort(commandArgs)
 	case "mount":
 		return h.handleMount(commandArgs)
+	case "link":
+		return h.handleLink(commandArgs)
+	case "unlink":
+		return h.handleUnlink()
 	case "share":
 		return h.handleShare(commandArgs)
 
@@ -298,8 +306,20 @@ func (h *Handler) handleCertRepair() error {
 	if err != nil {
 		return fmt.Errorf("failed to list projects: %w", err)
 	}
+	links, err := h.ssl.ListLinks()
+	if err != nil {
+		// Still repair the container projects.
+		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Couldn't read linked projects, so they aren't repaired: %v\n", err)
+		links = nil
+	}
+	// Whether a link needs a relay depends on the engine, which may have
+	// changed since it was made (Docker Desktop to a native engine).
+	relay := len(links) > 0 && h.links.UsesRelay()
+	for _, l := range links {
+		l.Relay = relay
+	}
 
-	if len(projects) == 0 {
+	if len(projects) == 0 && len(links) == 0 {
 		fmt.Println(utils.Colorize("[INFO]", utils.ColorBlue) + " No projects found")
 		return nil
 	}
@@ -309,7 +329,7 @@ func (h *Handler) handleCertRepair() error {
 		names[i] = p.Name
 	}
 
-	fmt.Printf(utils.Colorize("[RESTARTING]", utils.ColorCyan)+" Repairing SSL/vhost configuration for %d project(s)...\n", len(names))
+	fmt.Printf(utils.Colorize("[RESTARTING]", utils.ColorCyan)+" Repairing SSL/vhost configuration for %d project(s)...\n", len(names)+len(links))
 
 	// The vhosts import the ingot_wake and ingot_empty_500 snippets from the
 	// base Caddyfile; rewrite it first, or a base file from an older ingot
@@ -322,13 +342,29 @@ func (h *Handler) handleCertRepair() error {
 	if repairErr != nil {
 		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: %v\n", repairErr)
 	}
+	// Links too: their certificates, vhosts and relays (one removed by
+	// hand leaves the address saying the app isn't running).
+	repairedLinks, linkErr := h.ssl.RepairLinkVhosts(links)
+	repaired += repairedLinks
+	if linkErr != nil {
+		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: %v\n", linkErr)
+	}
+	if err := h.links.RestartRelays(links); err != nil {
+		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: %v\n", err)
+	}
+	// Shares follow a link whose relay came or went with the engine.
+	for _, l := range links {
+		if err := h.share.RetargetLink(l.Project, l.Upstream()); err != nil {
+			fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Failed to update %s's share: %v\n", l.Project, err)
+		}
+	}
 
 	fmt.Println(utils.Colorize("[RESTARTING]", utils.ColorCyan) + " Restarting Caddy to apply changes...")
 	if err := h.ssl.RestartCaddy(); err != nil {
 		return fmt.Errorf("failed to restart Caddy: %w", err)
 	}
 
-	fmt.Printf(utils.Colorize("[SUCCESS]", utils.ColorGreen)+" Repaired %d/%d vhost(s), Caddy restarted\n", repaired, len(names))
+	fmt.Printf(utils.Colorize("[SUCCESS]", utils.ColorGreen)+" Repaired %d/%d vhost(s), Caddy restarted\n", repaired, len(names)+len(links))
 	return nil
 }
 
@@ -429,6 +465,9 @@ func (h *Handler) handleUninstall() error {
 	// Stop all services
 	h.services.Stop()
 
+	// Link relays restart with Docker too.
+	h.links.RemoveAllRelays()
+
 	// Remove all projects
 	projects, _ := h.projects.List()
 	for _, proj := range projects {
@@ -462,6 +501,17 @@ func (h *Handler) handleStart(args ...string) error {
 	proj, err := h.projects.GetCurrentProject()
 	if err != nil {
 		return err
+	}
+	if proj.Status == "not initialized" {
+		// A linked folder already has its .test address; a container
+		// project with the same name would fight it for the vhost.
+		l, err := h.ssl.ReadLink(proj.Name)
+		if err != nil {
+			return err
+		}
+		if l != nil {
+			return fmt.Errorf("'%s' is linked to port %s on this computer. Run 'ingot unlink' first to run it in a container instead", proj.Name, l.Port)
+		}
 	}
 
 	// Select the image to run first - this has to come before the PHP
@@ -918,6 +968,17 @@ func (h *Handler) stopProject(manual bool) error {
 	if err != nil {
 		return err
 	}
+	// Before anything else: stopping ends the share, and a linked app isn't
+	// Ingot's to stop.
+	if project.Status == "not initialized" {
+		l, err := h.ssl.ReadLink(project.Name)
+		if errors.Is(err, ssl.ErrLinkUnreadable) {
+			return err
+		}
+		if err == nil && l != nil {
+			return fmt.Errorf("'%s' is linked to port %s. Ingot doesn't run the app, so stop or restart it yourself. Run 'ingot unlink' to stop serving it", project.Name, l.Port)
+		}
+	}
 
 	fmt.Printf(utils.Colorize("[STOPPING]", utils.ColorYellow)+" Stopping project '%s'...\n", project.Name)
 
@@ -991,6 +1052,9 @@ func (h *Handler) handleRemove() error {
 	}
 
 	if project.Status == "not initialized" {
+		if l, err := h.ssl.ReadLink(project.Name); err == nil && l != nil {
+			return fmt.Errorf("'%s' is linked to port %s, not run by Ingot. Run 'ingot unlink' to remove the link", project.Name, l.Port)
+		}
 		return fmt.Errorf("no project to remove")
 	}
 
@@ -1034,8 +1098,12 @@ func (h *Handler) handleList() error {
 	if err != nil {
 		return fmt.Errorf("failed to list projects: %w", err)
 	}
+	links, err := h.ssl.ListLinks()
+	if err != nil {
+		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Couldn't read linked projects: %v\n", err)
+	}
 
-	if len(projects) == 0 {
+	if len(projects) == 0 && len(links) == 0 {
 		fmt.Println("No projects found")
 		return nil
 	}
@@ -1055,7 +1123,7 @@ func (h *Handler) handleList() error {
 			}
 		}
 	}
-	fmt.Printf("Found %d project(s):\n\n", len(projects))
+	fmt.Printf("Found %d project(s):\n\n", len(projects)+len(links))
 	for _, proj := range projects {
 		asleep := waking && !stopped[proj.Name]
 		fmt.Printf("  %s (%s)\n", proj.Name, h.formatProjectStatus(proj.Status, asleep))
@@ -1064,6 +1132,11 @@ func (h *Handler) handleList() error {
 		if proj.Status == "running" || asleep {
 			fmt.Printf("    URL: %s\n", proj.URL)
 		}
+		fmt.Println()
+	}
+	for _, l := range links {
+		fmt.Printf("  %s (%s)\n", l.Project, utils.Colorize("[LINKED]", utils.ColorBlue))
+		h.printLink(l, "    ")
 		fmt.Println()
 	}
 
@@ -1599,6 +1672,16 @@ func (h *Handler) showStatus() error {
 
 	// Current project status
 	project, err := h.projects.GetCurrentProject()
+	if err == nil && project.Status == "not initialized" {
+		if l, err := h.ssl.ReadLink(project.Name); err == nil && l != nil {
+			fmt.Printf("\n" + utils.Colorize("[DIRECTORY]", utils.ColorCyan) + " Current Project:\n")
+			fmt.Printf("  Name: %s\n", l.Project)
+			h.printLink(l, "  ")
+			if sh, err := h.share.Get(l.Project); err == nil && sh != nil {
+				fmt.Printf("  Shared: %s\n", formatShare(sh, h.share.TunnelRunning(sh)))
+			}
+		}
+	}
 	if err == nil && project.Status != "not initialized" {
 		fmt.Printf("\n" + utils.Colorize("[DIRECTORY]", utils.ColorCyan) + " Current Project:\n")
 		fmt.Printf("  Name: %s\n", project.Name)
@@ -1705,6 +1788,9 @@ COMMANDS:
     port [port]        Show or change the port an app runs on in its container
     mount [setting]    Show or change how an app gets its code: none,
                         workdir, or an absolute path
+    link <port>        Serve an app running on this computer at this
+                        folder's .test address
+    unlink             Stop serving the linked app
     env list           Show env vars injected into the container
     env set K=V ...    Set one or more env vars (recreates the container)
     env unset K ...    Remove one or more env vars (recreates the container)
@@ -1757,6 +1843,7 @@ EXAMPLES:
   ingot image dockerfile   # Switch to building from the project's Dockerfile
   ingot port 3000          # The app in this project's image listens on 3000
   ingot mount workdir      # Mount the code where the image's dev server runs
+  ingot link 5173          # Serve the Vite server on port 5173 at https://<folder>.test
   ingot env set APP_DEBUG=true DB_HOST=ingot_mysql  # Inject env vars
   ingot env unset APP_DEBUG # Remove an env var
   ingot share              # Get a public URL for the current project

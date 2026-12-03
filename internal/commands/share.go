@@ -49,9 +49,16 @@ func (h *Handler) handleShare(args []string) error {
 		return err
 	}
 	if project.Status == "not initialized" {
-		return fmt.Errorf("project not initialized. Run 'ingot start' first")
-	}
-	if err := h.wakeForCommand(); err != nil {
+		// A linked app has no container: there's nothing to wake, and the
+		// share proxies to the link (ssl.Manager.ProjectUpstream).
+		l, err := h.ssl.ReadLink(project.Name)
+		if err != nil {
+			return err
+		}
+		if l == nil {
+			return fmt.Errorf("project not initialized. Run 'ingot start' or 'ingot link <port>' first")
+		}
+	} else if err := h.wakeForCommand(); err != nil {
 		return err
 	}
 

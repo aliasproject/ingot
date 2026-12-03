@@ -25,6 +25,8 @@ labels.
 - Laravel for Rust apps, detected from `Cargo.toml`
 - Apps in any other language (Go, Node, Rust, ...), run from their own
   Dockerfile or image on the port they listen on
+- `ingot link`: a `.test` address, with HTTPS and sharing, for an app you
+  run yourself on your computer (`go run`, `cargo watch`, `vite`)
 - A choice of prebuilt image, your project's own Dockerfile, or an arbitrary
   pulled image — per project, switchable any time
 - Per-project env vars injected into the container, same as production
@@ -99,6 +101,8 @@ ingot server-root [path]    Change the server root directory
 ingot image [mode]          Switch image mode without recreating from scratch
 ingot port [port]           Show or change the port an app listens on
 ingot mount [setting]       Show or change how an app gets its code
+ingot link <port>           Serve an app running on this computer here
+ingot unlink                Stop serving it
 ```
 
 `ingot image` takes `prebuilt`, `dockerfile`, or `pull` (with a second arg
@@ -270,6 +274,39 @@ changes it later:
 A Dockerfile build defaults to `none` and a pulled image to `workdir`. PHP
 and Laravel for Rust projects are always mounted at `/app`, which their
 images expect.
+
+### Apps you run yourself (`ingot link`)
+
+Go, Rust and Node apps are often fastest run straight on your computer,
+where the debugger and tests are. `ingot link <port>`, run in the project's
+folder, serves the app listening on that port at `https://<folder>.test`,
+with the same certificate, Mailpit and databases as every other project:
+
+```
+cd ~/code/api
+go run .            # listening on :8080
+ingot link 8080     # https://api.test
+```
+
+- Run `ingot link` again with another port to move it, and `ingot unlink` to
+  stop serving it.
+- `ingot ls` lists linked projects, and `ingot share` works for them too.
+- Ingot doesn't run a linked app, so it can't start or stop it: linked
+  projects don't sleep, and while nothing answers on the port the address
+  shows a page saying the app isn't running.
+- On Linux the app can listen on `localhost`, `127.0.0.1`, `::1` or every
+  address. On Docker Desktop, if the address says the app isn't running
+  while it is, make the app listen on `0.0.0.0`.
+- A folder can't be linked and run by Ingot at once: `ingot start` refuses
+  in a linked folder, and `ingot link` in one that has a container.
+
+On Docker Desktop and OrbStack, Caddy reaches the app through
+`host.docker.internal`. On Linux, a host firewall such as ufw blocks that
+address, and it can't reach an app listening only on `localhost`. So each
+link gets a small relay container, `ingot_link_<folder>`: the Caddy image on
+the host network, forwarding to the app over `localhost`. It listens only on
+a Unix socket in Caddy's volume, so it opens no port and needs no firewall
+rule. `ingot pause` leaves relays running; an idle relay uses no CPU.
 
 ## Env vars
 
