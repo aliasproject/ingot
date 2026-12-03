@@ -490,7 +490,7 @@ func (m *Manager) writeVhost(projectName, host, mode, authLine string) error {
 func shareVhost(projectName, host, mode, authLine string, up ssl.Upstream) string {
 	return fmt.Sprintf(`# ingot share: mode=%s
 http://%s {
-%s    reverse_proxy ingot_php_%s:%s {
+%s    reverse_proxy %s {
         header_up Host {host}
         header_up X-Forwarded-Host {host}
         header_up X-Forwarded-Proto https
@@ -498,14 +498,21 @@ http://%s {
         header_up X-Forwarded-For {header.Cf-Connecting-Ip}
         # Tells the image or app that the request came through a share.
         # Set here, so visitors can't forge or strip it.
-        header_up X-Ingot-Share 1%s
+        header_up X-Ingot-Share 1%s%s
     }
 
-    # Wakes the project if it's asleep. The snippet only handles upstream
-    # failures, so basic_auth's 401 and its challenge pass through.
-    import ingot_wake %s
+    %s
 }
-`, mode, host, authLine, projectName, up.Port, ssl.Empty500Block(projectName, up.App), projectName)
+`, mode, host, authLine, up.Target(projectName), ssl.Empty500Block(projectName, !up.ShowsEmpty500Page()), ssl.LinkDownBlock(projectName, up), shareEnding(projectName, up))
+}
+
+// shareEnding ends a share vhost: ingot_wake for a project Ingot runs, or,
+// for a linked app it can't start, ingot_linked.
+func shareEnding(projectName string, up ssl.Upstream) string {
+	if up.Linked {
+		return "# Says the app isn't running when it can't be reached.\n    " + ssl.LinkedImport(projectName, up.Port)
+	}
+	return "# Wakes the project if it's asleep. The snippet only handles upstream\n    # failures, so basic_auth's 401 and its challenge pass through.\n    import ingot_wake " + projectName
 }
 
 // RetargetPort points an existing share at the project's new port (`ingot
@@ -519,7 +526,12 @@ func (m *Manager) RetargetPort(projectName, port string) error {
 	if err != nil {
 		return fmt.Errorf("failed to read share vhost: %w", err)
 	}
-	updated := ssl.RetargetUpstream(content, projectName, port)
+	return m.rewriteVhost(projectName, content, ssl.RetargetUpstream(content, projectName, port))
+}
+
+// rewriteVhost replaces a share vhost's content and reloads Caddy, putting
+// the old content back if Caddy rejects the new one.
+func (m *Manager) rewriteVhost(projectName, content, updated string) error {
 	if updated == content {
 		return nil
 	}
@@ -534,6 +546,20 @@ func (m *Manager) RetargetPort(projectName, port string) error {
 		return fmt.Errorf("Caddy rejected the change: %w", err)
 	}
 	return nil
+}
+
+// RetargetLink points a linked project's share at the link's new upstream,
+// keeping its address, mode and password. A project that isn't shared is
+// left alone.
+func (m *Manager) RetargetLink(projectName string, up ssl.Upstream) error {
+	content, err := m.docker.ReadFileFromVolume(vhostVolume, projectName+vhostSuffix)
+	if err == docker.ErrFileNotFound {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("failed to read share vhost: %w", err)
+	}
+	return m.rewriteVhost(projectName, content, ssl.RetargetLinkVhost(content, projectName, up))
 }
 
 // reloadCaddy applies vhost changes. A stopped Caddy isn't serving anything,

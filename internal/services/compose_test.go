@@ -87,3 +87,29 @@ func TestBaseCaddyfileEmpty500Snippet(t *testing.T) {
 		}
 	}
 }
+
+// The link snippets must be declared before the vhosts that import them,
+// ingot_link_page before the two that import it, and the page must use the
+// vars ingot_link_page sets.
+func TestBaseCaddyfileLinkSnippets(t *testing.T) {
+	page := strings.Index(baseCaddyfile, "(ingot_link_page) {")
+	linked := strings.Index(baseCaddyfile, "(ingot_linked) {")
+	down := strings.Index(baseCaddyfile, "(ingot_link_down) {")
+	vhosts := strings.Index(baseCaddyfile, "import /etc/caddy/*.caddyfile")
+	if page < 0 || linked < page || down < page || linked > vhosts || down > vhosts {
+		t.Fatalf("link snippets are missing or out of order:\n%s", baseCaddyfile)
+	}
+	for _, want := range []string{"rewrite * /app_down.html", "vars ingot_port {args[1]}", "status 502"} {
+		if !strings.Contains(baseCaddyfile[page:linked], want) {
+			t.Errorf("ingot_link_page lacks %q", want)
+		}
+	}
+	if !strings.Contains(baseCaddyfile[down:vhosts], "@ingot_link_down header X-Ingot-Link down") {
+		t.Error("ingot_link_down doesn't match the relay's X-Ingot-Link header")
+	}
+	for _, want := range []string{"<h1>", `{{placeholder "http.vars.ingot_project" | html}}`, `{{placeholder "http.vars.ingot_port" | html}}`, "ingot unlink"} {
+		if !strings.Contains(string(appDownPage), want) {
+			t.Errorf("app_down.html lacks %q", want)
+		}
+	}
+}

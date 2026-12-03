@@ -208,15 +208,31 @@ func (m *Manager) ReloadCaddy() error {
 	return m.reloadCaddy()
 }
 
+// EnsureCertificate generates the certificate for domain if it doesn't
+// exist yet. The CA must exist.
+func (m *Manager) EnsureCertificate(domain string) error {
+	if !m.caExistsInVolume() {
+		return fmt.Errorf("CA certificate not found. Run 'ingot global start' first")
+	}
+	if m.certificateExists(domain) {
+		return nil
+	}
+	return m.GenerateCertificate(domain)
+}
+
+// RemoveCertificate deletes domain's certificate files from the ingot_certs
+// volume, .csr included so nothing of it is left behind. It works whether
+// or not Caddy is running.
+func (m *Manager) RemoveCertificate(domain string) error {
+	return m.docker.Run("run", "--rm", "-v", "ingot_certs:/certs", "alpine:latest",
+		"sh", "-c", fmt.Sprintf("rm -f /certs/%s.crt /certs/%s.key /certs/%s.csr", domain, domain, domain))
+}
+
 // RemoveProjectSSL removes SSL configuration for a project
 func (m *Manager) RemoveProjectSSL(projectName string) error {
 	domain := projectName + ".test"
 
-	// Remove certificate files directly from ingot_certs volume, .csr
-	// included so nothing of the old certificate is left behind.
-	// This works regardless of Caddy container state
-	if err := m.docker.Run("run", "--rm", "-v", "ingot_certs:/certs", "alpine:latest",
-		"sh", "-c", fmt.Sprintf("rm -f /certs/%s.crt /certs/%s.key /certs/%s.csr", domain, domain, domain)); err != nil {
+	if err := m.RemoveCertificate(domain); err != nil {
 		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Failed to remove certificate files: %v\n", err)
 	}
 
@@ -541,17 +557,45 @@ type Upstream struct {
 	// (project.RuntimeApp). Its vhosts don't swap an empty 500 for Ingot's
 	// page, which talks about PHP: an app's API can send one on purpose.
 	App bool
+	// Linked is set for an app running on the host (`ingot link`; see Link).
+	// Ingot doesn't run it, so its vhosts can't wake it.
+	Linked bool
+	// Dial is the reverse_proxy target. Empty means the project's
+	// container, ingot_php_<project>:<Port>.
+	Dial string
+}
+
+// Target is the reverse_proxy upstream for the project.
+func (u Upstream) Target(project string) string {
+	if u.Dial != "" {
+		return u.Dial
+	}
+	return "ingot_php_" + project + ":" + u.Port
+}
+
+// ShowsEmpty500Page reports whether the project's vhosts swap an empty 500
+// for Ingot's page, which is written for PHP apps Ingot runs.
+func (u Upstream) ShowsEmpty500Page() bool {
+	return !u.App && !u.Linked
 }
 
 // ProjectUpstream reads a project's Upstream from the labels
 // createContainer writes. A project without a port label (PHP, Laravel for
-// Rust, or one created before ports existed) listens on 80, as does a name
-// with no container, whose vhost has nothing to reach anyway. Any other
-// failure to read the container is an error: guessing 80 would silently
-// break an app on another port.
+// Rust, or one created before ports existed) listens on 80. A name with no
+// container is a linked app if it has a link vhost, and otherwise gets 80
+// too, since its vhost has nothing to reach anyway. Any other failure to
+// read the container is an error: guessing 80 would silently break an app
+// on another port.
 func (m *Manager) ProjectUpstream(projectName string) (Upstream, error) {
 	info, err := m.docker.InspectContainer("ingot_php_" + projectName)
 	if err == docker.ErrContainerNotFound {
+		link, err := m.ReadLink(projectName)
+		if err != nil {
+			return Upstream{}, err
+		}
+		if link != nil {
+			return link.Upstream(), nil
+		}
 		return Upstream{Port: "80"}, nil
 	}
 	if err != nil {

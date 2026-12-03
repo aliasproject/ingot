@@ -143,6 +143,41 @@ const baseCaddyfile = `{
 	}
 }
 
+# A linked project's vhosts ("ingot link") end with
+# "import ingot_linked <project> <port>". Ingot doesn't run a linked app, so
+# when Caddy can't reach it there's nothing to wake: ingot_link_page serves
+# a page saying the app isn't running instead. On a native Linux engine the
+# app is reached through a relay container (link.RelayContainer), which
+# always answers itself; it marks a failure to reach the app with
+# "X-Ingot-Link: down", and ingot_link_down, imported inside the vhost's
+# reverse_proxy block, serves the same page for that.
+(ingot_link_page) {
+	vars ingot_project {args[0]}
+	vars ingot_port {args[1]}
+	method GET
+	root * /etc/caddy/errors
+	rewrite * /app_down.html
+	header Content-Type "text/html; charset=utf-8"
+	header Cache-Control no-store
+	templates
+	file_server {
+		status 502
+	}
+}
+
+(ingot_linked) {
+	handle_errors 502 503 504 {
+		import ingot_link_page {args[0]} {args[1]}
+	}
+}
+
+(ingot_link_down) {
+	@ingot_link_down header X-Ingot-Link down
+	handle_response @ingot_link_down {
+		import ingot_link_page {args[0]} {args[1]}
+	}
+}
+
 import /etc/caddy/*.caddyfile
 
 https:// {
@@ -163,6 +198,9 @@ http:// {
 	redir https://{host}{uri} 308
 }
 `
+
+// CaddyImage is the reverse proxy's image, which link relays also run.
+const CaddyImage = "ghcr.io/aliasproject/caddy:2.10-alpine"
 
 // GlobalServices defines the core global services. ingot_idle isn't one of
 // them: it's optional (see idle.go), so a missing image never takes down
@@ -241,6 +279,9 @@ func (m *Manager) WriteBaseConfig() error {
 	}
 	if err := m.docker.WriteFileToVolume("ingot_vhosts", "errors/empty_500.html", empty500Page); err != nil {
 		return fmt.Errorf("failed to write the empty 500 page: %w", err)
+	}
+	if err := m.docker.WriteFileToVolume("ingot_vhosts", "errors/app_down.html", appDownPage); err != nil {
+		return fmt.Errorf("failed to write the app-down page: %w", err)
 	}
 	if err := m.docker.WriteFileToVolume("ingot_vhosts", "Caddyfile", []byte(baseCaddyfile)); err != nil {
 		return fmt.Errorf("failed to write base Caddyfile: %w", err)
@@ -548,7 +589,7 @@ services:
 
   caddy:
     container_name: ingot_proxy
-    image: ghcr.io/aliasproject/caddy:2.10-alpine
+    image: `+CaddyImage+`
     restart: unless-stopped
     volumes:
       - certs:/etc/caddy/ssl
