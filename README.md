@@ -1,10 +1,21 @@
 # Ingot
 
-Ingot (`ingot`) is a single-binary local development environment manager
-for PHP projects. Every project gets its own production-like container
-(FrankenPHP behind a shared Caddy reverse proxy) with real, locally-trusted
-HTTPS on a `*.test` domain, and projects nobody is using sleep until the
-next visit.
+Ingot (`ingot`) is a single-binary manager for local dev environments, in
+any language. Every project folder gets a `*.test` address with real,
+locally-trusted HTTPS behind a shared Caddy reverse proxy, plus shared
+databases, Mailpit and public sharing. Ingot runs the project in its own
+production-like container, or points the address at an app you run yourself,
+and projects nobody is using sleep until the next visit.
+
+How a project runs depends on what's in it:
+
+- **PHP:** a prebuilt FrankenPHP image for the PHP version you pick, with
+  WordPress detected.
+- **Laravel for Rust:** detected from `Cargo.toml`, with its own image.
+- **Any other app** (Go, Node, Rust, Python, ...): built from the project's
+  own Dockerfile, or pulled as an image, on the port it listens on.
+- **An app you run yourself** (`go run`, `cargo watch`, `vite`):
+  `ingot link <port>` serves it from your computer.
 
 No server component, no config files. Every command shells out to Docker on
 your machine; all state lives in environment variables or Docker container
@@ -12,19 +23,18 @@ labels.
 
 ## What you get
 
-- Per-project PHP (FrankenPHP) containers, one per project directory
+- One container per project directory: PHP on FrankenPHP, Laravel for
+  Rust, or any app from its own Dockerfile or image
 - A shared Caddy reverse proxy with automatic HTTPS for `*.test` domains
   (self-signed, locally-trusted CA — no browser warnings)
 - Shared DNS so `*.test` resolves without touching `/etc/hosts`
 - A branded "No project here" page for any `*.test` domain that isn't running,
   instead of a bare connection error
-- An Ingot error page, pointing at `ingot logs`, when a project's PHP dies
+- An Ingot error page, pointing at `ingot logs`, when a PHP project dies
   with no output, instead of the browser's blank "HTTP ERROR 500"
 - Optional MySQL/PostgreSQL, and Mailpit for email testing
-- Automatic WordPress detection (extra extensions, hardening, live-reload)
-- Laravel for Rust apps, detected from `Cargo.toml`
-- Apps in any other language (Go, Node, Rust, ...), run from their own
-  Dockerfile or image on the port they listen on
+- Automatic WordPress detection for PHP (extra extensions, hardening,
+  live-reload)
 - `ingot link`: a `.test` address, with HTTPS and sharing, for an app you
   run yourself on your computer (`go run`, `cargo watch`, `vite`)
 - A choice of prebuilt image, your project's own Dockerfile, or an arbitrary
@@ -68,24 +78,31 @@ cd /path/to/your/project
 ingot start
 ```
 
-On the first `ingot start` for a project you'll be asked:
+On the first `ingot start`, Ingot works out what the project is and asks
+only what applies to it:
 
-1. **How to build the image** — only if a `Dockerfile` is found in the
-   project root: use it, use the prebuilt Ingot image, or pull a different
-   image entirely. No Dockerfile → straight to prebuilt.
-2. **PHP version** — only for the prebuilt path; a custom Dockerfile or
-   pulled image brings its own PHP version.
-3. **Server root** (defaults to `/app/public`).
+- **PHP:** how to build the image (only if the project has a `Dockerfile`:
+  use it, use the prebuilt Ingot image, or pull a different image), then the
+  PHP version (prebuilt only; your own image brings its own) and the server
+  root (defaults to `/app/public`).
+- **Laravel for Rust:** how to build the image. See
+  [Laravel for Rust](#laravel-for-rust).
+- **Any other app:** whether to build its Dockerfile or pull an image, the
+  port it listens on, and how it gets your code. See
+  [Apps in other languages](#apps-in-other-languages).
 
 None of this is asked again on later starts — it's stored on the project's
 container labels. Your project is then available at `https://<name>.test`.
+
+For an app you run yourself, start it, then run `ingot link <port>` in its
+folder instead. See [Apps you run yourself](#apps-you-run-yourself-ingot-link).
 
 ## Commands
 
 ### Project lifecycle
 
 ```
-ingot start [version]    Start (or create) the project container; with no version, an existing project keeps its PHP version
+ingot start [version]    Start (or create) the project container; the version is a PHP version (PHP only), and with none an existing project keeps its own
 ingot stop               Stop the project container
 ingot restart            Restart the project container
 ingot remove / rm        Remove the project container
@@ -96,8 +113,8 @@ ingot list / ls          List every project
 ### Changing configuration
 
 ```
-ingot php [version]         Change PHP version (prebuilt projects only)
-ingot server-root [path]    Change the server root directory
+ingot php [version]         Change the PHP version (PHP, prebuilt image only)
+ingot server-root [path]    Change the server root directory (PHP only)
 ingot image [mode]          Switch image mode without recreating from scratch
 ingot port [port]           Show or change the port an app listens on
 ingot mount [setting]       Show or change how an app gets its code
@@ -191,9 +208,11 @@ ingot help            Show all commands
 `ingot` mirrors production's own model for how a project's container image
 is built:
 
-- **Prebuilt** (default) — `ghcr.io/aliasproject/php:<version>-frankenphp-dev`,
-  or the `-wordpress-dev` variant if a WordPress install is detected
-  (`wp-config.php`/`wp-load.php` in the project root).
+- **Prebuilt** (the default for PHP and Laravel for Rust) — for PHP,
+  `ghcr.io/aliasproject/php:<version>-frankenphp-dev`, or the
+  `-wordpress-dev` variant if a WordPress install is detected
+  (`wp-config.php`/`wp-load.php` in the project root). Other apps have no
+  prebuilt image.
 - **Custom Dockerfile** — builds from the project's own `Dockerfile`, the
   same one you'd actually deploy. If it declares build args with no default
   (`ARG SOME_TOKEN`, no `=value`), you're prompted for each one explicitly —
@@ -345,7 +364,7 @@ shell environment:
 GITHUB_TOKEN                 Optional; only `ingot update` uses it (falls back to
                              `gh auth token`), to raise GitHub's API
                              rate limit
-INGOT_DEFAULT_PHP_VERSION    Default PHP version for new projects
+INGOT_DEFAULT_PHP_VERSION    Default PHP version for new PHP projects
 INGOT_HOST_IP                Override auto-detected host IP
 INGOT_DNS_PORT               DNS listener port (default: 53)
 INGOT_ENABLE_SSL             Enable/disable SSL setup (default: true)
@@ -385,7 +404,7 @@ on the CLI itself.
 **SSL warnings in the browser** — `ingot cert verify`, then `ingot cert
 repair` if the CA isn't installed.
 
-**"The app returned an empty error"** — Ingot reached the project, but PHP
+**"The app returned an empty error"** — Ingot reached a PHP project, but PHP
 failed before printing anything. `ingot logs` shows the error; a missing
 `vendor/` (`composer install`) or `.env`/`APP_KEY` is the usual cause.
 Projects set up by an older ingot get this page after `ingot cert repair` or

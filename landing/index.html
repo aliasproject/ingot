@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Ingot — Local PHP Development</title>
-<meta name="description" content="Every PHP project gets its own production-like container with real HTTPS on a *.test domain, and projects nobody is using sleep until the next visit." />
+<title>Ingot — Local dev environments for any language</title>
+<meta name="description" content="Every project, in any language, gets a *.test address with real HTTPS: in its own production-like container, or straight to an app you run yourself. Projects nobody is using sleep until the next visit." />
 
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,wght@0,400;0,500;0,600;1,400;1,500;1,600&family=JetBrains+Mono:wght@400;500;600;700&display=swap">
 
@@ -55,7 +55,7 @@
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#E8A04C" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 18l3.2-8.5h12.6l3.2 8.5z"/><path d="M5.7 9.5L8 6h8l2.3 3.5"/></svg>
         <span class="font-mono text-[19px] font-semibold tracking-tight text-ink">ingot</span>
       </div>
-      <div class="mt-1.5 font-mono text-[11px] text-subtle">local PHP environments</div>
+      <div class="mt-1.5 font-mono text-[11px] text-subtle">local dev environments</div>
       <div class="mt-3.5 flex flex-wrap items-center gap-1.5">
         <div class="font-mono text-[10.5px] tracking-wide text-subtle border border-line/30 rounded-full px-2.5 py-1">MIT &middot; GO 1.23+</div>
         <a href="https://github.com/aliasproject/ingot/releases" target="_blank" rel="noopener"
@@ -101,12 +101,12 @@
 
       <!-- Hero -->
       <section id="top" class="px-7 lg:px-16 pt-16 lg:pt-20 pb-12">
-        <div class="eyebrow">Local development for PHP</div>
+        <div class="eyebrow">Local development, any language</div>
         <h1 class="mt-4 font-serif font-medium leading-[1.1] tracking-tight text-[38px] sm:text-[46px] lg:text-[56px] max-w-[720px]">
-          Every project gets its own production-like container, <span class="italic text-molten">with real HTTPS.</span>
+          Every project gets a real address, <span class="italic text-molten">with real HTTPS.</span>
         </h1>
         <p class="mt-5 text-base lg:text-[17px] leading-relaxed text-dim max-w-[580px]">
-          FrankenPHP behind a shared Caddy proxy, a trusted certificate on a <span class="font-mono text-ink">*.test</span> domain, and projects that sleep when nobody is using them. One binary and Docker. No config files.
+          PHP, Laravel for Rust, Go, Node or anything with a Dockerfile, in its own production-like container, or the app you already run with <span class="font-mono text-ink">go run</span> or <span class="font-mono text-ink">vite</span>. A trusted certificate on a <span class="font-mono text-ink">*.test</span> domain, shared databases and mail, and projects that sleep when nobody is using them. One binary and Docker. No config files.
         </p>
 
         <!-- Install -->
@@ -115,8 +115,8 @@
             <template x-for="p in platforms" :key="p.asset">
               <button type="button" @click="platform = p.asset"
                       :aria-pressed="platform === p.asset"
-                      :class="platform === p.asset ? 'border-molten text-ink bg-molten/10' : 'border-line/30 text-subtle hover:text-dim hover:border-subtle'"
-                      class="font-mono text-[11.5px] border rounded-full px-3 py-1.5 transition-colors" x-text="p.label"></button>
+                      :class="platform === p.asset ? 'border-molten text-ink bg-molten/10' : 'border-subtle/70 text-subtle hover:text-dim hover:border-subtle'"
+                      class="font-mono text-[11.5px] border rounded-full px-3.5 min-h-[44px] transition-colors" x-text="p.label"></button>
             </template>
           </div>
           <div class="code-block mt-3">
@@ -155,27 +155,25 @@
             <span class="w-2.5 h-2.5 rounded-full bg-danger"></span>
             <span class="w-2.5 h-2.5 rounded-full bg-warn"></span>
             <span class="w-2.5 h-2.5 rounded-full bg-ok"></span>
-            <span class="flex-1 text-center font-mono text-[11.5px] text-subtle">~/Projects/acme-shop</span>
+            <span class="flex-1 text-center font-mono text-[11.5px] text-subtle" x-text="'~/Projects/' + current.folder"></span>
             <span class="w-12"></span>
           </div>
-          <pre class="bg-panel px-6 py-5 overflow-x-auto font-mono text-[12.5px] leading-[1.8] text-dim m-0"><span class="text-subtle">$</span> <span class="text-ink">ingot start</span>
-<span class="text-ink">Select PHP Version:</span>
-1. 8.5
-2. 8.4
-3. 8.3
-<span class="text-subtle">&hellip;</span>
-Choice: <span class="text-molten">2</span>
-Enter server root path (default: /app/public): <span class="text-subtle">&#9166;</span>
-<span class="text-steel">[STARTING]</span> Starting project 'acme-shop' with PHP 8.4...
-<span class="text-ok">[SUCCESS]</span> Project started successfully with PHP 8.4
-<span class="text-steel">[WEB]</span> Access your project at: <span class="text-gold underline underline-offset-4">https://acme-shop.test</span></pre>
+          <div class="flex flex-wrap items-center gap-1.5 px-6 pt-4 bg-panel" role="group" aria-label="Example">
+            <template x-for="(e, i) in sessions" :key="e.label">
+              <button type="button" @click="session = i"
+                      :aria-pressed="session === i"
+                      :class="session === i ? 'border-molten text-ink bg-molten/10' : 'border-subtle/70 text-subtle hover:text-dim hover:border-subtle'"
+                      class="font-mono text-[11.5px] border rounded-full px-3.5 min-h-[44px] transition-colors" x-text="e.label"></button>
+            </template>
+          </div>
+          <pre class="bg-panel px-6 py-5 overflow-x-auto font-mono text-[12.5px] leading-[1.8] text-dim m-0" x-html="current.lines"></pre>
           <div class="bg-bgalt border-t border-line/30 flex items-center flex-wrap gap-3 px-5 py-3">
-            <span class="bg-ok text-bg font-bold rounded-md px-2.5 py-1 text-[11px] font-mono whitespace-nowrap">&#9679; RUNNING</span>
+            <span class="bg-ok text-bg font-bold rounded-md px-2.5 py-1 text-[11px] font-mono whitespace-nowrap" x-text="'\u25CF ' + current.state"></span>
             <span class="inline-flex items-center gap-1.5 font-mono text-[12px] text-ink">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#9CC795" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
-              acme-shop.test
+              <span x-text="current.folder + '.test'"></span>
             </span>
-            <span class="text-subtle font-mono text-[11.5px]">FrankenPHP &middot; PHP 8.4 &middot; /app/public</span>
+            <span class="text-subtle font-mono text-[11.5px]" x-text="current.detail"></span>
           </div>
         </div>
       </section>
@@ -200,7 +198,7 @@ Enter server root path (default: /app/public): <span class="text-subtle">&#9166;
         <div class="eyebrow">How it works</div>
         <h2 class="mt-3.5 font-serif font-medium text-[26px] lg:text-[30px] tracking-tight max-w-[560px]">From the address bar to your code.</h2>
         <p class="mt-3.5 text-[15px] leading-relaxed text-subtle max-w-[580px]">
-          Global services are shared by every project. Each project adds one container and one vhost. Every command shells out to Docker on your machine, so there is no server component to run.
+          Global services are shared by every project. Each project adds one vhost, plus its container when Ingot runs the app. Every command shells out to Docker on your machine, so there is no server component to run.
         </p>
         <div class="mt-9 flex flex-col lg:flex-row lg:items-stretch gap-1 lg:gap-0">
           <template x-for="(n, i) in flow" :key="n.title">
@@ -326,7 +324,9 @@ Enter server root path (default: /app/public): <span class="text-subtle">&#9166;
           </template>
         </div>
         <div class="mt-7 flex flex-wrap gap-2.5 font-mono text-[11.5px] text-subtle">
+          <span class="border border-line/30 rounded-full px-3 py-1.5">Any Dockerfile or image</span>
           <span class="border border-line/30 rounded-full px-3 py-1.5">PHP 8.5 &middot; 8.4 &middot; 8.3 &middot; 8.2 &middot; 8.1 &middot; 8.0 &middot; 7.4</span>
+          <span class="border border-line/30 rounded-full px-3 py-1.5">Laravel for Rust</span>
           <span class="border border-line/30 rounded-full px-3 py-1.5">MySQL 8.0</span>
           <span class="border border-line/30 rounded-full px-3 py-1.5">PostgreSQL 16 &middot; 15 &middot; 14 &middot; 13</span>
           <span class="border border-line/30 rounded-full px-3 py-1.5">macOS &middot; Linux &middot; WSL2</span>
@@ -402,6 +402,42 @@ Enter server root path (default: /app/public): <span class="text-subtle">&#9166;
       version: null,
       copied: false,
       platform: "ingot-linux-amd64",
+      session: 0,
+      get current() {
+        return this.sessions[this.session];
+      },
+      sessions: [
+        { label: "PHP", folder: "acme-shop", state: "RUNNING", detail: "FrankenPHP \u00B7 PHP 8.4 \u00B7 /app/public", lines:
+`<span class="text-subtle">$</span> <span class="text-ink">ingot start</span>
+<span class="text-ink">Select PHP Version:</span>
+1. 8.5
+2. 8.4
+3. 8.3
+<span class="text-subtle">&hellip;</span>
+Choice: <span class="text-molten">2</span>
+Enter server root path (default: /app/public): <span class="text-subtle">&#9166;</span>
+<span class="text-steel">[STARTING]</span> Starting project 'acme-shop' with PHP 8.4...
+<span class="text-ok">[SUCCESS]</span> Project started successfully with PHP 8.4
+<span class="text-steel">[WEB]</span> Access your project at: <span class="text-gold underline underline-offset-4">https://acme-shop.test</span>` },
+        { label: "Go app", folder: "orders-api", state: "RUNNING", detail: "Dockerfile \u00B7 port 8080", lines:
+`<span class="text-subtle">$</span> <span class="text-ink">ingot start</span>
+<span class="text-steel">[INFO]</span> No PHP found: this project runs from its own image
+<span class="text-ink">Which image should it run?</span>
+1. Use this project's Dockerfile
+2. Pull an image
+3. Run it as a PHP project instead
+Choice: <span class="text-molten">1</span>
+Port the app listens on inside its container (default: 8080): <span class="text-subtle">&#9166;</span>
+<span class="text-subtle">&hellip;</span>
+<span class="text-ok">[SUCCESS]</span> Project started successfully with its own image on port 8080
+<span class="text-steel">[WEB]</span> Access your project at: <span class="text-gold underline underline-offset-4">https://orders-api.test</span>` },
+        { label: "ingot link", folder: "dashboard", state: "LINKED", detail: "vite \u00B7 port 5173 on this computer", lines:
+`<span class="text-subtle">$</span> <span class="text-ink">npm run dev</span>  <span class="text-subtle"># in another tab: Vite on port 5173</span>
+<span class="text-subtle">$</span> <span class="text-ink">ingot link 5173</span>
+<span class="text-steel">[STARTING]</span> Linking 'dashboard' to port 5173 on this computer...
+<span class="text-ok">[SUCCESS]</span> <span class="text-gold underline underline-offset-4">https://dashboard.test</span> now serves the app on port 5173
+  Run 'ingot unlink' to stop serving it.` },
+      ],
       init() {
         this.loadVersion();
         this.detectPlatform();
@@ -474,21 +510,21 @@ Enter server root path (default: /app/public): <span class="text-subtle">&#9166;
         { value: "1", unit: "", label: "binary. Every command shells out to Docker on your machine." },
         { value: "0", unit: "", label: "config files. State lives in container labels and env vars." },
         { value: "30", unit: "min", label: "of quiet and a project stops. The next visit starts it." },
-        { value: "7", unit: "", label: "PHP versions, 7.4 through 8.5, chosen per project." },
+        { value: "3", unit: "", label: "ways to run a project: a prebuilt image, its own Dockerfile or image, or your own process." },
       ],
       features: [
-        { title: "One container per project", desc: "Each project directory gets its own FrankenPHP container, bind-mounted so edits show up instantly.", color: "#E8A04C", icon: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 4v5"/>' },
+        { title: "Any language", desc: "PHP and Laravel for Rust get prebuilt images. Go, Node, Rust or anything else runs from its own Dockerfile or image, on the port it listens on.", color: "#E8A04C", icon: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 4v5"/>' },
+        { title: "Or run it yourself", desc: "ingot link gives an app you run on your machine (go run, cargo watch, vite) the same .test address, HTTPS and sharing.", color: "#8DB8CC", icon: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>' },
         { title: "Trusted HTTPS on *.test", desc: "A locally trusted CA and shared DNS. No browser warnings, no editing /etc/hosts.", color: "#9CC795", icon: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>' },
-        { title: "Scale to zero", desc: "Idle projects stop after 30 minutes. The next visit starts them again.", color: "#8DB8CC", icon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>' },
+        { title: "Scale to zero", desc: "Idle projects stop after 30 minutes. The next visit starts them again.", color: "#D2C9BC", icon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>' },
         { title: "Databases and mail", desc: "Shared MySQL or PostgreSQL when you need them, and Mailpit to catch outgoing email.", color: "#F2C27B", icon: '<ellipse cx="12" cy="5.5" rx="8" ry="3"/><path d="M4 5.5v13c0 1.7 3.6 3 8 3s8-1.3 8-3v-13"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>' },
-        { title: "WordPress, detected", desc: "A wp-config.php switches to the WordPress image: extra extensions, hardening and live reload.", color: "#E08C78", icon: '<circle cx="12" cy="12" r="9"/><path d="M3.5 9h17M3.5 15h17M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>' },
-        { title: "No config files", desc: "State lives in Docker container labels and a few environment variables. Nothing to commit or lose.", color: "#D2C9BC", icon: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/>' },
+        { title: "WordPress, detected", desc: "For PHP, a wp-config.php switches to the WordPress image: extra extensions, hardening and live reload.", color: "#E08C78", icon: '<circle cx="12" cy="12" r="9"/><path d="M3.5 9h17M3.5 15h17M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>' },
       ],
       flow: [
         { title: "browser", desc: "https://acme-shop.test", color: "#EDE6DC" },
         { title: "ingot DNS", desc: "*.test resolves to your machine", color: "#8DB8CC" },
         { title: "Caddy proxy", desc: "Terminates TLS with the local CA and routes by host", color: "#9CC795" },
-        { title: "ingot_php_acme-shop", desc: "FrankenPHP, your directory mounted at /app", color: "#E8A04C", last: true },
+        { title: "your app", desc: "Its own container, or a process on your machine with ingot link", color: "#E8A04C", last: true },
       ],
       timeline: [
         { time: "00:00 · visit", desc: "You load the page. The project is running.", color: "#E8A04C", opacity: 1 },
@@ -497,8 +533,8 @@ Enter server root path (default: /app/public): <span class="text-subtle">&#9166;
         { time: "next visit", desc: "It starts again. The first load takes a second or two longer.", color: "#E8A04C", opacity: 1 },
       ],
       modes: [
-        { tag: "PREBUILT · DEFAULT", name: "The Ingot image", desc: "FrankenPHP dev images for each PHP version, with a WordPress variant picked automatically.", cmd: "ingot image prebuilt", color: "#E8A04C" },
-        { tag: "DOCKERFILE", name: "Your own Dockerfile", desc: "Builds the same file you deploy. Build args with no default are asked for, never filled in silently.", cmd: "ingot image dockerfile", color: "#8DB8CC" },
+        { tag: "PREBUILT · PHP", name: "The Ingot image", desc: "FrankenPHP dev images for each PHP version, with a WordPress variant picked automatically. Laravel for Rust has its own.", cmd: "ingot image prebuilt", color: "#E8A04C" },
+        { tag: "DOCKERFILE", name: "Your own Dockerfile", desc: "Builds the same file you deploy, in any language. Build args with no default are asked for, never filled in silently.", cmd: "ingot image dockerfile", color: "#8DB8CC" },
         { tag: "PULL", name: "Any image you name", desc: "Pull a specific image when a project needs something the others don't.", cmd: "ingot image pull <image>", color: "#F2C27B" },
       ],
       commandGroups: [
@@ -509,13 +545,14 @@ Enter server root path (default: /app/public): <span class="text-subtle">&#9166;
           ["ingot rm", "remove the container"],
           ["ingot status", "this project's details"],
           ["ingot ls", "every project"],
-          ["ingot php 8.3", "change PHP version"],
+          ["ingot link 5173", "serve your own process"],
           ["ingot env set K=V", "set an env var"],
         ] },
         { label: "everything else", pad: 22, lines: [
           ["ingot exec <cmd>", "run in the container"],
           ["ingot shell", "shell as your user"],
           ["ingot logs", "container output"],
+          ["ingot php 8.3", "change PHP version"],
           ["ingot pause", "stop everything"],
           ["ingot resume", "bring it back"],
           ["ingot database add", "MySQL or PostgreSQL"],

@@ -1766,15 +1766,20 @@ func (h *Handler) showServicesStatus() error {
 
 // ShowHelp displays the help message
 func ShowHelp() {
-	fmt.Printf(`Ingot v%s - Development Environment Manager
+	fmt.Printf(`Ingot v%s - Local dev environments for any language
 
 USAGE:
   ingot [command] [options]
 
+Each project folder gets https://<folder>.test. Ingot runs it in a container
+(PHP, Laravel for Rust, or any app with a Dockerfile or image), or serves an
+app you run yourself on this computer ('ingot link').
+
 COMMANDS:
-  Project Management:
-    start [version]    Start project (with optional PHP version; an existing project keeps its own).
-                        A project with no PHP runs from its own Dockerfile or image
+  Projects:
+    start [version]    Start the project, setting it up on first run. The
+                        version is a PHP version (PHP projects only); with
+                        none, an existing project keeps its own
     stop               Stop the current project until the next start
     restart            Restart the current project
     rebuild            Force-recreate the container from a fresh image
@@ -1782,12 +1787,7 @@ COMMANDS:
     remove             Remove the current project
     status             Show project status
     list               List all projects
-    php [version]      Change PHP version
-    server-root [path] Change server root path
     image [mode]       Switch image mode: prebuilt, dockerfile, or pull
-    port [port]        Show or change the port an app runs on in its container
-    mount [setting]    Show or change how an app gets its code: none,
-                        workdir, or an absolute path
     link <port>        Serve an app running on this computer at this
                         folder's .test address
     unlink             Stop serving the linked app
@@ -1800,6 +1800,15 @@ COMMANDS:
     idle               Show when the project is stopped for being idle
     idle off|on|<dur>  Never stop it / use INGOT_IDLE_TIMEOUT / own timeout
 
+  Apps (any language, from a Dockerfile or image):
+    port [port]        Show or change the port the app listens on
+    mount [setting]    Show or change how the app gets its code: none,
+                        workdir, or an absolute path
+
+  PHP projects:
+    php [version]      Change the PHP version (prebuilt image only)
+    server-root [path] Change the server root
+
   Machine Lifecycle:
     pause              Stop every ingot container (projects + global services)
     resume             Restart exactly what was paused
@@ -1807,7 +1816,7 @@ COMMANDS:
   Container Commands:
     exec <cmd>         Execute command in project container
     shell [--user=<u>] Open interactive shell in container
-    logs               Show container logs
+    logs [container]   Show container logs
 
   Global Services:
     global start       Start global services (DNS, Caddy, Mail)
@@ -1827,6 +1836,11 @@ COMMANDS:
     cert remove        Remove SSL certificate (fallback to HTTP)
     cert repair        Regenerate all vhosts (no container start) + restart Caddy
 
+  Network:
+    network-help       Show network configuration help
+    dns-setup          Set up DNS resolver for .test domains
+    dns-cleanup        Clean up DNS configuration
+
   System:
     doctor             Check Docker, registry access, DNS, services, SSL,
                         and the current project, with a fix for each failure
@@ -1834,13 +1848,24 @@ COMMANDS:
     update             Update to latest version
     check-update       Check for available updates
     uninstall          Uninstall Ingot
+    version            Show version information
+    help               Show this help message
+
+QUICK START:
+  1. Go to your project folder
+  2. Run 'ingot start'. The first run detects what the project is and asks
+     only what applies: the image, and the PHP version and server root for
+     PHP, or the port for an app
+  3. Open https://<folder>.test
+  Or, for an app you run yourself: start it, then 'ingot link <port>'
 
 EXAMPLES:
-  ingot start              # Start project with default/saved PHP version
-  ingot start 8.2          # Start project with PHP 8.2
-  ingot server-root public # Change server root to 'public' directory
+  ingot start              # Start the project in this folder
+  ingot start 8.3          # Start a PHP project with PHP 8.3
+  ingot php 8.2            # Change a PHP project to PHP 8.2
+  ingot server-root public # Serve a PHP project from 'public'
+  ingot image dockerfile   # Build from the project's own Dockerfile
   ingot image prebuilt     # Switch back to the prebuilt image
-  ingot image dockerfile   # Switch to building from the project's Dockerfile
   ingot port 3000          # The app in this project's image listens on 3000
   ingot mount workdir      # Mount the code where the image's dev server runs
   ingot link 5173          # Serve the Vite server on port 5173 at https://<folder>.test
@@ -1849,39 +1874,14 @@ EXAMPLES:
   ingot share              # Get a public URL for the current project
   ingot share --auth demo:secret  # Same, behind a username/password
   ingot idle off           # Keep a project with a queue worker running
-  ingot doctor             # Diagnose why something isn't working
-  ingot check-update       # Check for available updates
-  ingot update             # Update to latest version
-  ingot pause              # Stop everything, free up all CPU/RAM
-  ingot resume             # Bring back exactly what was paused
-  ingot exec composer install  # Run composer install in container
-  ingot exec npm run dev   # Run npm dev script in container
+  ingot exec npm run dev   # Run a command in the container
   ingot shell              # Open shell as your host user
   ingot shell --user=root  # Open shell as root
-  ingot logs              # View container logs
-    version            Show version information
-    help               Show this help message
-
-  Network:
-    network-help       Show network configuration help
-    dns-setup          Set up DNS resolver for .test domains
-    dns-cleanup        Clean up DNS configuration
-
-  Other:
-    logs [container]   Show container logs
-
-QUICK START:
-  1. Navigate to your project directory
-  2. Run 'ingot start' to set it up and launch it (first run asks for
-     PHP version, server root, and image)
-  3. Access at https://[project-name].test
-
-EXAMPLES:
-  ingot start 8.4          # First start with PHP 8.4
-  ingot start              # Start current project
-  ingot global start       # Start global services
   ingot database add       # Add a database
-  ingot php 8.2           # Change to PHP 8.2
+  ingot pause              # Stop everything, free up all CPU/RAM
+  ingot resume             # Bring back exactly what was paused
+  ingot doctor             # Diagnose why something isn't working
+  ingot update             # Update to latest version
 
 For more information, visit: https://github.com/aliasproject/ingot
 `, config.Version)
