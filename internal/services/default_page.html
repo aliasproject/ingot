@@ -354,7 +354,9 @@
             }
 
             .copy .done,
-            .copy.copied .idle {
+            .copy .fail,
+            .copy.copied .idle,
+            .copy.failed .idle {
                 display: none;
             }
 
@@ -363,6 +365,16 @@
                 align-items: center;
                 gap: 8px;
                 color: var(--ok);
+            }
+
+            .copy.failed .fail {
+                display: inline-flex;
+                color: var(--warn);
+            }
+
+            .code-body:focus-visible {
+                outline: 2px solid var(--accent);
+                outline-offset: -2px;
             }
 
             .copy .idle {
@@ -544,7 +556,7 @@
                 </p>
             </section>
 
-            <ul class="checks" aria-label="What's working">
+            <ul class="checks" role="list" aria-label="What's working">
                 <li class="check">
                     <span class="check-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg></span>
                     <div>
@@ -586,12 +598,13 @@
                 <div class="code">
                     <div class="code-label">
                         <span>shell</span>
-                        <button type="button" class="copy" id="copy" aria-label="Copy the commands">
+                        <button type="button" class="copy" id="copy" aria-label="Copy ingot start">
                             <span class="idle"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h9" /></svg>Copy</span>
                             <span class="done"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>Copied</span>
+                            <span class="fail">Couldn't copy</span>
                         </button>
                     </div>
-                    <div class="code-body">
+                    <div class="code-body" tabindex="0" role="region" aria-label="Commands">
                         <div class="code-line"><span class="ln" aria-hidden="true">1</span><span class="lc"><span class="kw">cd</span> path/to/<span class="folder">your-project</span></span></div>
                         <div class="code-line"><span class="ln" aria-hidden="true">2</span><span class="lc"><span class="kw">ingot</span> start</span></div>
                     </div>
@@ -626,7 +639,7 @@
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 18l3.2-8.5h12.6l3.2 8.5z" /><path d="M5.7 9.5L8 6h8l2.3 3.5" /></svg>
                 Ingot shows this page for any .test address without a project.
             </span>
-            <a href="https://github.com/aliasproject/ingot" target="_blank" rel="noopener">Ingot on GitHub ↗</a>
+            <a href="https://github.com/aliasproject/ingot" target="_blank" rel="noopener">Ingot on GitHub <span aria-hidden="true">↗</span><span class="sr-only"> (opens in a new tab)</span></a>
         </footer>
 
         <script>
@@ -651,38 +664,53 @@
 
                 var button = document.getElementById("copy");
                 var status = document.getElementById("copy-status");
-                var commands = "cd path/to/" + folder + "\ningot start";
+                // Only "ingot start" is copied: the folder's path isn't
+                // something this page can know, so the cd line is a guide.
+                var command = "ingot start";
                 var timer;
 
-                function copied() {
-                    button.classList.add("copied");
-                    button.setAttribute("aria-label", "Copied the commands");
-                    status.textContent = "Copied the commands";
+                // The live region alone announces the result, so screen
+                // readers don't hear it twice through a changed label.
+                function show(state, message) {
+                    button.classList.remove("copied", "failed");
+                    button.classList.add(state);
+                    status.textContent = message;
                     clearTimeout(timer);
                     timer = setTimeout(function () {
-                        button.classList.remove("copied");
-                        button.setAttribute("aria-label", "Copy the commands");
+                        button.classList.remove(state);
                         status.textContent = "";
-                    }, 1400);
+                    }, state === "copied" ? 1400 : 4000);
+                }
+
+                function copied() {
+                    show("copied", "Copied ingot start");
                 }
 
                 function fallback() {
                     var area = document.createElement("textarea");
-                    area.value = commands;
+                    area.value = command;
                     area.setAttribute("readonly", "");
                     area.style.position = "fixed";
                     area.style.opacity = "0";
                     document.body.appendChild(area);
                     area.select();
+                    var ok = false;
                     try {
-                        if (document.execCommand("copy")) copied();
+                        ok = document.execCommand("copy");
                     } catch (e) {}
                     document.body.removeChild(area);
+                    // Selecting the textarea moved focus; give it back.
+                    button.focus();
+                    if (ok) {
+                        copied();
+                    } else {
+                        show("failed", "Couldn't copy. Select ingot start in the commands and copy it yourself.");
+                    }
                 }
 
                 button.addEventListener("click", function () {
                     if (navigator.clipboard && window.isSecureContext) {
-                        navigator.clipboard.writeText(commands).then(copied, fallback);
+                        navigator.clipboard.writeText(command).then(copied, fallback);
                     } else {
                         fallback();
                     }
