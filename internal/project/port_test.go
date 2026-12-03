@@ -27,7 +27,9 @@ func TestDockerfileExposedPort(t *testing.T) {
 		{"build arg", "FROM x\nARG PORT=3000\nEXPOSE $PORT\n", ""},
 		{"final stage wins", "FROM x AS build\nEXPOSE 9000\nFROM y\nEXPOSE 3000\n", "3000"},
 		{"builder only", "FROM x AS build\nEXPOSE 9000\nFROM y\nCMD [\"/app\"]\n", ""},
-		{"first in the final stage", "FROM y\nEXPOSE 3000\nEXPOSE 4000\n", "3000"},
+		{"lowest web port in the final stage", "FROM y\nEXPOSE 4000\nEXPOSE 3000\n", "3000"},
+		{"SSH next to the web port", "FROM y\nEXPOSE 22 3000\n", "3000"},
+		{"80 preferred", "FROM y\nEXPOSE 443 80\n", "80"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -57,8 +59,8 @@ func TestLowestExposedPort(t *testing.T) {
 		`{}`:                                        "",
 		`not json`:                                  "",
 	} {
-		if got := lowestExposedPort(raw); got != want {
-			t.Errorf("lowestExposedPort(%s) = %q, want %q", raw, got, want)
+		if got := preferredExposedPort(raw); got != want {
+			t.Errorf("preferredExposedPort(%s) = %q, want %q", raw, got, want)
 		}
 	}
 }

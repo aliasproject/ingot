@@ -235,9 +235,10 @@ or a folder directly under it, such as `public/`) but with a `Dockerfile`, `go.m
 `deno.json`, `pyproject.toml`, `requirements.txt`, `Gemfile` or `mix.exs` is
 an app that runs from its own image. On first start Ingot asks whether to
 build the project's Dockerfile or pull an image, and which port the app
-listens on inside its container. It offers the port the Dockerfile's final
-stage or the image `EXPOSE`s, else 80. If the guess is wrong, the same
-prompt can run the project as PHP instead.
+listens on inside its container. It offers a port the Dockerfile's final
+stage or the image `EXPOSE`s (80 or 8080 if exposed, else the lowest from
+1024 up, so an SSH port next to the web one isn't picked), else 80. If the
+guess is wrong, the same prompt can run the project as PHP instead.
 
 Ingot has no prebuilt images for these languages, and doesn't ask for a PHP
 version or a server root. Change the port later with `ingot port 3000`, which
@@ -257,11 +258,13 @@ changes it later:
   working directory. Run `ingot rebuild` to see code changes.
 - `ingot mount workdir`: the project folder is mounted at the image's
   `WORKDIR` (or `/app` if it sets none), and the container runs as you, so
-  files it writes there stay yours. `HOME` is `/tmp`, since a stock image has
-  no home folder for your user; `ingot env set HOME=...` changes it. This suits a dev server that reloads on
+  files it writes there stay yours. This suits a dev server that reloads on
   edits (`air`, `nodemon`, `cargo watch`). The mount hides whatever the image
   put in that folder, so dependencies come from your folder: run
-  `npm install` and the like there, or with `ingot exec`.
+  `npm install` and the like there, or with `ingot exec`. `HOME` is `/tmp`,
+  because a stock image usually has no home folder for your user ID; if
+  yours does (UID 1000 is `node` in the node image), `ingot env set
+  HOME=/home/node` uses it.
 - `ingot mount /src`: the same, at a path you choose.
 
 A Dockerfile build defaults to `none` and a pulled image to `workdir`. PHP

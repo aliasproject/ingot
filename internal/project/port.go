@@ -33,10 +33,11 @@ var exposeRe = regexp.MustCompile(`(?i)^\s*EXPOSE\s+(.+)$`)
 
 var fromRe = regexp.MustCompile(`(?i)^\s*FROM\s`)
 
-// DockerfileExposedPort returns the first TCP port the Dockerfile's final
-// stage EXPOSEs, the stage that runs; a builder stage's ports don't count.
-// It returns "" if the final stage exposes none (or only UDP, or only
-// through a build arg, which can't be known before the build).
+// DockerfileExposedPort returns the TCP port the Dockerfile's final stage
+// EXPOSEs that's most likely its web server (see preferredPort); the final
+// stage is the one that runs, so a builder stage's ports don't count. It
+// returns "" if the final stage exposes none (or only UDP, or only through
+// a build arg, which can't be known before the build).
 func DockerfileExposedPort(dockerfilePath string) string {
 	f, err := os.Open(dockerfilePath)
 	if err != nil {
@@ -44,26 +45,29 @@ func DockerfileExposedPort(dockerfilePath string) string {
 	}
 	defer f.Close()
 
-	port := ""
+	var ports []int
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
 		line := scanner.Text()
 		if fromRe.MatchString(line) {
-			port = "" // a new stage
+			ports = nil // a new stage
 			continue
 		}
 		m := exposeRe.FindStringSubmatch(line)
-		if m == nil || port != "" {
+		if m == nil {
 			continue
 		}
 		for _, field := range strings.Fields(m[1]) {
 			if p := tcpPort(field); p != "" {
-				port = p
-				break
+				n, _ := strconv.Atoi(p)
+				ports = append(ports, n)
 			}
 		}
 	}
-	return port
+	if len(ports) == 0 {
+		return ""
+	}
+	return strconv.Itoa(preferredPort(ports))
 }
 
 // tcpPort reads one EXPOSE or ExposedPorts entry ("3000", "3000/tcp",
@@ -80,8 +84,9 @@ func tcpPort(entry string) string {
 }
 
 // ImageExposedPort returns the TCP port an image declares in ExposedPorts
-// that's most likely its web server (see preferredPort), pulling it first if it isn't present locally, or "" if it
-// declares none or can't be read.
+// that's most likely its web server (see preferredPort), pulling the image
+// first if it isn't present locally, or "" if it declares none or can't be
+// read.
 func (m *Manager) ImageExposedPort(image string) string {
 	if err := m.pullOrUseLocal(image); err != nil {
 		return ""
@@ -90,12 +95,12 @@ func (m *Manager) ImageExposedPort(image string) string {
 	if err != nil {
 		return ""
 	}
-	return lowestExposedPort(out)
+	return preferredExposedPort(out)
 }
 
-// lowestExposedPort parses `docker image inspect`'s ExposedPorts JSON
+// preferredExposedPort parses `docker image inspect`'s ExposedPorts JSON
 // ({"3000/tcp":{}}) and returns the TCP port in it preferredPort picks.
-func lowestExposedPort(raw string) string {
+func preferredExposedPort(raw string) string {
 	var exposed map[string]struct{}
 	if err := json.Unmarshal([]byte(raw), &exposed); err != nil {
 		return ""
