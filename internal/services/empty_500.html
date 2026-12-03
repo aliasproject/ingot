@@ -146,7 +146,7 @@
                 DNS, the proxy and HTTPS are working.
             </p>
             <p>
-                To see the PHP error, run <code>ingot logs</code> from the
+                To see the error, run <code>ingot logs</code> from the
                 project's directory, or
                 <code>docker logs ingot_php_{{placeholder "http.vars.ingot_project" | html}}</code>.
             </p>
@@ -154,8 +154,9 @@
             <h2>Common causes</h2>
             <ul>
                 <li>
-                    Dependencies aren't installed (no <code>vendor/</code>
-                    directory): run <code>composer install</code>.
+                    PHP dependencies aren't installed (no
+                    <code>vendor/</code> directory): run
+                    <code>composer install</code>.
                 </li>
                 <li>
                     No <code>.env</code> file, or no <code>APP_KEY</code> in

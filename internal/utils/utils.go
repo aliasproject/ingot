@@ -34,7 +34,7 @@ func SelectOption(prompt string, options []string) string {
 		return options[0]
 	}
 
-	fmt.Printf("%s:\n", prompt)
+	fmt.Println(promptLine(prompt))
 	for i, option := range options {
 		fmt.Printf("%d. %s\n", i+1, option)
 	}
@@ -675,4 +675,12 @@ func (t *TableWriter) Render() string {
 	}
 
 	return result.String()
+}
+
+// promptLine ends a prompt with a colon, unless it's a question.
+func promptLine(prompt string) string {
+	if strings.HasSuffix(prompt, "?") || strings.HasSuffix(prompt, ":") {
+		return prompt
+	}
+	return prompt + ":"
 }
