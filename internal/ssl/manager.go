@@ -6,11 +6,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 
 	"github.com/aliasproject/ingot/internal/config"
 	"github.com/aliasproject/ingot/internal/docker"
+	"github.com/aliasproject/ingot/internal/idle"
 )
 
 // Manager handles SSL certificate operations
@@ -258,18 +260,21 @@ func (m *Manager) updateVhostToHTTP(projectName string) error {
 	// Create HTTP-only vhost configuration - no tls directive, so Caddy serves
 	// this site block in plaintext instead of attempting automatic HTTPS (which
 	// can't work for .test domains anyway; see createCaddyVhost).
+	up, err := m.ProjectUpstream(projectName)
+	if err != nil {
+		return err
+	}
+
 	httpVhostConfig := fmt.Sprintf(`http://%s.test {
-    reverse_proxy ingot_php_%s:80 {
+    reverse_proxy ingot_php_%s:%s {
         header_up Host {host}
         header_up X-Real-IP {remote}
         header_up X-Forwarded-For {remote}
-        header_up X-Forwarded-Proto {scheme}
-
-        `+Empty500Import+`%s
+        header_up X-Forwarded-Proto {scheme}%s
     }
     `+ending+`%s
 }
-`, projectName, projectName, projectName, projectName)
+`, projectName, projectName, up.Port, Empty500Block(projectName, up.App), projectName)
 
 	// Write HTTP vhost configuration to volume
 	if err := m.docker.WriteFileToVolume("ingot_vhosts", projectName+".caddyfile", []byte(httpVhostConfig)); err != nil {
@@ -513,7 +518,11 @@ func (m *Manager) copyCAToTempFile(tmpPath string) error {
 // handles WebSocket upgrade automatically, so neither needs the manual
 // resolver/upgrade-header wiring the old nginx vhost required.
 func (m *Manager) createCaddyVhost(projectName, domain string, stopped bool) error {
-	vhostConfig := caddyVhost(projectName, domain, stopped)
+	up, err := m.ProjectUpstream(projectName)
+	if err != nil {
+		return err
+	}
+	vhostConfig := caddyVhost(projectName, domain, up, stopped)
 
 	// Write directly to the ingot_vhosts volume rather than docker exec-ing into
 	// the Caddy container, so vhosts can be written/repaired even when Caddy isn't
@@ -524,8 +533,48 @@ func (m *Manager) createCaddyVhost(projectName, domain string, stopped bool) err
 	return m.docker.WriteFileToVolume("ingot_vhosts", projectName+".caddyfile", []byte(vhostConfig))
 }
 
+// Upstream is what a vhost needs to know about the project it proxies to.
+type Upstream struct {
+	// Port the project's server listens on in its container.
+	Port string
+	// App is set for a project that runs from its own image
+	// (project.RuntimeApp). Its vhosts don't swap an empty 500 for Ingot's
+	// page, which talks about PHP: an app's API can send one on purpose.
+	App bool
+}
+
+// ProjectUpstream reads a project's Upstream from the labels
+// createContainer writes. A project without a port label (PHP, Laravel for
+// Rust, or one created before ports existed) listens on 80, as does a name
+// with no container, whose vhost has nothing to reach anyway. Any other
+// failure to read the container is an error: guessing 80 would silently
+// break an app on another port.
+func (m *Manager) ProjectUpstream(projectName string) (Upstream, error) {
+	info, err := m.docker.InspectContainer("ingot_php_" + projectName)
+	if err == docker.ErrContainerNotFound {
+		return Upstream{Port: "80"}, nil
+	}
+	if err != nil {
+		return Upstream{}, fmt.Errorf("failed to read the project's port: %w", err)
+	}
+	up := Upstream{Port: info.Labels[idle.PortLabel], App: info.Labels[idle.RuntimeLabel] == "app"}
+	if up.Port == "" {
+		up.Port = "80"
+	}
+	return up, nil
+}
+
+// Empty500Block is the end of a project's reverse_proxy block in project
+// and share vhosts: the Empty500Import line, or nothing for an app.
+func Empty500Block(projectName string, app bool) string {
+	if app {
+		return ""
+	}
+	return "\n\n        " + Empty500Import + projectName
+}
+
 // caddyVhost renders the site block createCaddyVhost writes.
-func caddyVhost(projectName, domain string, stopped bool) string {
+func caddyVhost(projectName, domain string, up Upstream, stopped bool) string {
 	ending := wakeImport
 	if stopped {
 		ending = stoppedImport
@@ -534,18 +583,16 @@ func caddyVhost(projectName, domain string, stopped bool) string {
 	return fmt.Sprintf(`%s {
     tls /etc/caddy/ssl/%s.crt /etc/caddy/ssl/%s.key
 
-    reverse_proxy ingot_php_%s:80 {
+    reverse_proxy ingot_php_%s:%s {
         header_up Host {host}
         header_up X-Real-IP {remote}
         header_up X-Forwarded-For {remote}
-        header_up X-Forwarded-Proto {scheme}
-
-        `+Empty500Import+`%s
+        header_up X-Forwarded-Proto {scheme}%s
     }
 
     `+ending+`%s
 }
-`, domain, domain, domain, projectName, projectName, projectName)
+`, domain, domain, domain, projectName, up.Port, Empty500Block(projectName, up.App), projectName)
 }
 
 // Each project vhost ends with exactly one of these lines; see the
@@ -558,6 +605,7 @@ const (
 // Empty500Import goes inside a project's reverse_proxy block, in project and
 // share vhosts alike: it swaps an empty 500 from the app for a page that
 // points at the logs (the ingot_empty_500 snippet in services.baseCaddyfile).
+// App projects leave it out; see Upstream.App.
 const Empty500Import = "import ingot_empty_500 "
 
 // SetProjectStopped switches a project's vhost between waking it on a visit
@@ -591,6 +639,44 @@ func (m *Manager) SetProjectStopped(projectName string, stopped bool) error {
 		}
 	}
 	return nil
+}
+
+// RetargetPort points the project's vhost, HTTPS or HTTP-only, at the port
+// its server now listens on (`ingot port`), keeping everything else in it,
+// including an `ingot stop`. A project without a vhost is left alone.
+func (m *Manager) RetargetPort(projectName, port string) error {
+	file := projectName + ".caddyfile"
+	content, err := m.docker.ReadFileFromVolume("ingot_vhosts", file)
+	if err == docker.ErrFileNotFound {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	updated := RetargetUpstream(content, projectName, port)
+	if updated == content {
+		return nil
+	}
+	if err := m.docker.WriteFileToVolume("ingot_vhosts", file, []byte(updated)); err != nil {
+		return err
+	}
+	if m.docker.IsContainerRunning("ingot_proxy") {
+		if err := m.reloadCaddy(); err != nil {
+			if restoreErr := m.docker.WriteFileToVolume("ingot_vhosts", file, []byte(content)); restoreErr != nil {
+				return fmt.Errorf("Caddy rejected the change (%v), and restoring the old vhost failed: %w", err, restoreErr)
+			}
+			return fmt.Errorf("Caddy rejected the change: %w", err)
+		}
+	}
+	return nil
+}
+
+// RetargetUpstream rewrites the port of a project's reverse_proxy upstream
+// in a project or share vhost. The ":" right after the name means another
+// project whose name starts with this one's can't match.
+func RetargetUpstream(vhost, projectName, port string) string {
+	re := regexp.MustCompile(`(reverse_proxy ingot_php_` + regexp.QuoteMeta(projectName) + `):\d+(\s)`)
+	return re.ReplaceAllString(vhost, "${1}:"+port+"${2}")
 }
 
 // swapVhostEnding switches a vhost's final import between ingot_wake and

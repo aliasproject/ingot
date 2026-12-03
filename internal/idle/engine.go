@@ -13,11 +13,16 @@ import (
 )
 
 // ProjectLabel marks a container as an ingot project; IdleLabel holds its
-// per-project setting ("off", or a timeout such as "2h"). Both are written by
+// per-project setting ("off", or a timeout such as "2h"); PortLabel holds the
+// port the project's server listens on, empty meaning 80. All are written by
 // project.Manager.createContainer.
 const (
 	ProjectLabel = "ingot.project.name"
 	IdleLabel    = "ingot.project.idle"
+	PortLabel    = "ingot.project.port"
+	// RuntimeLabel holds the project's runtime; "app" is one that runs from
+	// its own image (project.RuntimeApp).
+	RuntimeLabel = "ingot.project.runtime"
 )
 
 // Container is the part of a container's state the service needs.
@@ -26,6 +31,7 @@ type Container struct {
 	Name      string // without the leading slash
 	Project   string // ProjectLabel value
 	Idle      string // IdleLabel value
+	Port      string // PortLabel value; empty means 80
 	Running   bool
 	StartedAt string // RFC 3339; from Inspect only
 	MainPID   int    // host PID of the main process; from Inspect only
@@ -118,6 +124,7 @@ func (e *SocketEngine) ListProjects(ctx context.Context) ([]Container, error) {
 			Name:    name,
 			Project: c.Labels[ProjectLabel],
 			Idle:    c.Labels[IdleLabel],
+			Port:    c.Labels[PortLabel],
 			Running: c.State == "running",
 		})
 	}
@@ -150,6 +157,7 @@ func (e *SocketEngine) Inspect(ctx context.Context, name string) (*Container, er
 		Name:      trimSlash(c.Name),
 		Project:   c.Config.Labels[ProjectLabel],
 		Idle:      c.Config.Labels[IdleLabel],
+		Port:      c.Config.Labels[PortLabel],
 		Running:   c.State.Running,
 		StartedAt: c.State.StartedAt,
 		MainPID:   c.State.Pid,

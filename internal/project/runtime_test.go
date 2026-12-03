@@ -22,10 +22,10 @@ func TestDetectRuntime(t *testing.T) {
 		{"target table", "[target.'cfg(unix)'.dependencies.laravel-rust]\nversion = \"0.1\"\n", RuntimeLaravelRust},
 		{"underscore spelling", "[dependencies]\nlaravel_rust = \"0.1\"\n", RuntimeLaravelRust},
 		{"renamed dependency", "[dependencies]\nfw = { package = \"laravel-rust\", version = \"0.1\" }\n", RuntimeLaravelRust},
-		{"package named like it", "[package]\nname = \"laravel-rust\"\n", RuntimePHP},
-		{"other Rust app", "[dependencies]\naxum = \"0.8\"\n", RuntimePHP},
-		{"commented out", "[dependencies]\n# laravel-rust = \"0.1\"\n", RuntimePHP},
-		{"similar name", "[dependencies]\nlaravel-rust-extra = \"0.1\"\n", RuntimePHP},
+		{"package named like it", "[package]\nname = \"laravel-rust\"\n", RuntimeApp},
+		{"other Rust app", "[dependencies]\naxum = \"0.8\"\n", RuntimeApp},
+		{"commented out", "[dependencies]\n# laravel-rust = \"0.1\"\n", RuntimeApp},
+		{"similar name", "[dependencies]\nlaravel-rust-extra = \"0.1\"\n", RuntimeApp},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -39,6 +39,82 @@ func TestDetectRuntime(t *testing.T) {
 				t.Errorf("DetectRuntime = %q, want %q", got, c.want)
 			}
 		})
+	}
+}
+
+func TestDetectRuntimeFromFiles(t *testing.T) {
+	cases := []struct {
+		name  string
+		files []string
+		want  string
+	}{
+		{"empty folder", nil, RuntimePHP},
+		{"plain HTML", []string{"index.html"}, RuntimePHP},
+		{"Go module", []string{"go.mod"}, RuntimeApp},
+		{"Node app", []string{"package.json"}, RuntimeApp},
+		{"Dockerfile only", []string{"Dockerfile"}, RuntimeApp},
+		{"Python app", []string{"pyproject.toml"}, RuntimeApp},
+		{"Laravel with a package.json", []string{"composer.json", "package.json", "Dockerfile"}, RuntimePHP},
+		{"PHP file in the root", []string{"index.php", "package.json"}, RuntimePHP},
+		{"PHP file in public", []string{"public/index.php", "Dockerfile"}, RuntimePHP},
+		{"PHP docroot named web", []string{"web/index.php", "Dockerfile"}, RuntimePHP},
+		{"PHP docroot named htdocs", []string{"htdocs/index.php", "package.json"}, RuntimePHP},
+		{"PHP only in node_modules", []string{"node_modules/pkg/x.php", "package.json"}, RuntimeApp},
+		{"PHP two folders down", []string{"tools/scripts/x.php", "go.mod"}, RuntimeApp},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			// Glob metacharacters in the path mustn't hide a .php file.
+			dir := filepath.Join(t.TempDir(), "site [old]*")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range c.files {
+				path := filepath.Join(dir, f)
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := DetectRuntime(dir); got != c.want {
+				t.Errorf("DetectRuntime = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestAppPortAndEnv(t *testing.T) {
+	app := &Project{Name: "api", Runtime: RuntimeApp, Port: "3000", Env: map[string]string{"PORT": "9", "DEBUG": "1"}}
+	if got := app.AppPort(); got != "3000" {
+		t.Errorf("AppPort = %q, want 3000", got)
+	}
+	env := containerEnv(app)
+	if env["PORT"] != "3000" || env["DEBUG"] != "1" {
+		t.Errorf("env = %v, want PORT=3000 (infra wins) and DEBUG=1", env)
+	}
+	for _, k := range []string{"SERVER_NAME", "SERVER_ROOT", "HTTPS", "SERVER_HOST", "APP_URL"} {
+		if _, ok := env[k]; ok {
+			t.Errorf("app env has %s, which only PHP or Laravel for Rust set", k)
+		}
+	}
+	if !app.IsReservedEnvKey("PORT") || app.IsReservedEnvKey("SERVER_ROOT") {
+		t.Error("an app should reserve PORT and nothing else")
+	}
+	if got := appPortLabel(app); got != "3000" {
+		t.Errorf("port label = %q, want 3000", got)
+	}
+
+	if got := (&Project{Runtime: RuntimeApp}).AppPort(); got != DefaultPort {
+		t.Errorf("app with no port: AppPort = %q, want %s", got, DefaultPort)
+	}
+	php := &Project{Runtime: RuntimePHP, Port: "3000"}
+	if got := php.AppPort(); got != DefaultPort {
+		t.Errorf("PHP AppPort = %q, want %s whatever the field says", got, DefaultPort)
+	}
+	if got := appPortLabel(php); got != "" {
+		t.Errorf("PHP port label = %q, want empty", got)
 	}
 }
 

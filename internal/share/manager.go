@@ -2,7 +2,8 @@
 // Tunnels (ingot share).
 //
 // Traffic path: cloudflared (a container on ingot_internal) -> Caddy
-// (http://ingot_proxy:80) -> ingot_php_<project>:80. Each share is one
+// (http://ingot_proxy:80) -> ingot_php_<project>:<port>, the project's port
+// (80, or an app's own; see ssl.Manager.ProjectPort). Each share is one
 // <project>.share.caddyfile vhost in the ingot_vhosts volume, matched on the
 // exact public hostname so it wins over the base Caddyfile's http:// redirect
 // catch-all. That vhost file is the only record of a share: status, list and
@@ -466,7 +467,11 @@ func (m *Manager) teardownTunnel(projectName, mode string) {
 }
 
 func (m *Manager) writeVhost(projectName, host, mode, authLine string) error {
-	vhost := shareVhost(projectName, host, mode, authLine)
+	up, err := m.ssl.ProjectUpstream(projectName)
+	if err != nil {
+		return err
+	}
+	vhost := shareVhost(projectName, host, mode, authLine, up)
 
 	if err := m.docker.WriteFileToVolume(vhostVolume, projectName+vhostSuffix, []byte(vhost)); err != nil {
 		return fmt.Errorf("failed to write share vhost: %w", err)
@@ -482,10 +487,10 @@ func (m *Manager) writeVhost(projectName, host, mode, authLine string) error {
 }
 
 // shareVhost renders the site block writeVhost writes.
-func shareVhost(projectName, host, mode, authLine string) string {
+func shareVhost(projectName, host, mode, authLine string, up ssl.Upstream) string {
 	return fmt.Sprintf(`# ingot share: mode=%s
 http://%s {
-%s    reverse_proxy ingot_php_%s:80 {
+%s    reverse_proxy ingot_php_%s:%s {
         header_up Host {host}
         header_up X-Forwarded-Host {host}
         header_up X-Forwarded-Proto https
@@ -493,16 +498,42 @@ http://%s {
         header_up X-Forwarded-For {header.Cf-Connecting-Ip}
         # Tells the image or app that the request came through a share.
         # Set here, so visitors can't forge or strip it.
-        header_up X-Ingot-Share 1
-
-        `+ssl.Empty500Import+`%s
+        header_up X-Ingot-Share 1%s
     }
 
     # Wakes the project if it's asleep. The snippet only handles upstream
     # failures, so basic_auth's 401 and its challenge pass through.
     import ingot_wake %s
 }
-`, mode, host, authLine, projectName, projectName, projectName)
+`, mode, host, authLine, projectName, up.Port, ssl.Empty500Block(projectName, up.App), projectName)
+}
+
+// RetargetPort points an existing share at the project's new port (`ingot
+// port`), keeping its address, mode and password. A project that isn't
+// shared is left alone.
+func (m *Manager) RetargetPort(projectName, port string) error {
+	content, err := m.docker.ReadFileFromVolume(vhostVolume, projectName+vhostSuffix)
+	if err == docker.ErrFileNotFound {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("failed to read share vhost: %w", err)
+	}
+	updated := ssl.RetargetUpstream(content, projectName, port)
+	if updated == content {
+		return nil
+	}
+	if err := m.docker.WriteFileToVolume(vhostVolume, projectName+vhostSuffix, []byte(updated)); err != nil {
+		return fmt.Errorf("failed to write share vhost: %w", err)
+	}
+	if err := m.reloadCaddy(); err != nil {
+		// Caddy keeps its old config, so put back the file that matches it.
+		if restoreErr := m.docker.WriteFileToVolume(vhostVolume, projectName+vhostSuffix, []byte(content)); restoreErr != nil {
+			return fmt.Errorf("Caddy rejected the change (%v), and restoring the old share vhost failed: %w", err, restoreErr)
+		}
+		return fmt.Errorf("Caddy rejected the change: %w", err)
+	}
+	return nil
 }
 
 // reloadCaddy applies vhost changes. A stopped Caddy isn't serving anything,

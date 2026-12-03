@@ -17,10 +17,11 @@ A share is also ended automatically by `ingot stop`, `ingot remove`, `ingot paus
 
 ```
 browser ──https──▶ Cloudflare edge ──tunnel──▶ cloudflared container
-        ──http──▶ ingot_proxy (Caddy) ──▶ ingot_php_<project>:80
+        ──http──▶ ingot_proxy (Caddy) ──▶ ingot_php_<project>:<port>
 ```
 
 - `cloudflared` runs in a container on the `ingot_internal` network and forwards traffic to Caddy.
+- Caddy proxies to the project's port: 80, or an app's own (`ingot port`, which also moves an active share).
 - Each share is a single vhost file, `<project>.share.caddyfile`, in the `ingot_vhosts` volume. It matches the public hostname exactly.
 - That file is the only record of a share. `status`, `list`, `stop` and `doctor` all read it back.
 - The app receives the public host in `Host` / `X-Forwarded-Host`, plus `X-Forwarded-Proto: https`.

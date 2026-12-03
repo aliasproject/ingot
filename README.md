@@ -23,6 +23,8 @@ labels.
 - Optional MySQL/PostgreSQL, and Mailpit for email testing
 - Automatic WordPress detection (extra extensions, hardening, live-reload)
 - Laravel for Rust apps, detected from `Cargo.toml`
+- Apps in any other language (Go, Node, Rust, ...), run from their own
+  Dockerfile or image on the port they listen on
 - A choice of prebuilt image, your project's own Dockerfile, or an arbitrary
   pulled image — per project, switchable any time
 - Per-project env vars injected into the container, same as production
@@ -95,6 +97,8 @@ ingot list / ls          List every project
 ingot php [version]         Change PHP version (prebuilt projects only)
 ingot server-root [path]    Change the server root directory
 ingot image [mode]          Switch image mode without recreating from scratch
+ingot port [port]           Show or change the port an app listens on
+ingot mount [setting]       Show or change how an app gets its code
 ```
 
 `ingot image` takes `prebuilt`, `dockerfile`, or `pull` (with a second arg
@@ -224,6 +228,49 @@ Whichever image it runs, Ingot sets `SERVER_HOST=0.0.0.0` and
 replace. Trust the proxy in `src/app.rs` (`middleware.trust_proxies(["*"])`
 for local development), or the app builds `http://` URLs behind Caddy.
 
+### Apps in other languages
+
+A project with no PHP in it (no `composer.json`, and no `.php` file in its root
+or a folder directly under it, such as `public/`) but with a `Dockerfile`, `go.mod`, `package.json`, `Cargo.toml`,
+`deno.json`, `pyproject.toml`, `requirements.txt`, `Gemfile` or `mix.exs` is
+an app that runs from its own image. On first start Ingot asks whether to
+build the project's Dockerfile or pull an image, and which port the app
+listens on inside its container. It offers a port the Dockerfile's final
+stage or the image `EXPOSE`s (80 or 8080 if exposed, else the lowest from
+1024 up, so an SSH port next to the web one isn't picked), else 80. If the
+guess is wrong, the same prompt can run the project as PHP instead.
+
+Ingot has no prebuilt images for these languages, and doesn't ask for a PHP
+version or a server root. Change the port later with `ingot port 3000`, which
+recreates the container and points the site, and any share, at the new port.
+`ingot image dockerfile` and `ingot image pull` ask for the port again.
+
+The app gets `PORT` set to its port, which `ingot env set` can't change, so
+an app that reads `PORT` listens in the right place. It needs to listen on
+`0.0.0.0`, not `localhost`, for Caddy to reach it.
+
+First start also asks how the container gets your code, and `ingot mount`
+changes it later:
+
+- `ingot mount none`: the container runs exactly what the image built, as
+  the image's own user, with nothing mounted. This suits a production-style
+  Dockerfile that compiles a binary or installs dependencies into its
+  working directory. Run `ingot rebuild` to see code changes.
+- `ingot mount workdir`: the project folder is mounted at the image's
+  `WORKDIR` (or `/app` if it sets none), and the container runs as you, so
+  files it writes there stay yours. This suits a dev server that reloads on
+  edits (`air`, `nodemon`, `cargo watch`). The mount hides whatever the image
+  put in that folder, so dependencies come from your folder: run
+  `npm install` and the like there, or with `ingot exec`. `HOME` is `/tmp`,
+  because a stock image usually has no home folder for your user ID; if
+  yours does (UID 1000 is `node` in the node image), `ingot env set
+  HOME=/home/node` uses it.
+- `ingot mount /src`: the same, at a path you choose.
+
+A Dockerfile build defaults to `none` and a pulled image to `workdir`. PHP
+and Laravel for Rust projects are always mounted at `/app`, which their
+images expect.
+
 ## Env vars
 
 To inject environment variables into a project's container — the same way
@@ -242,14 +289,15 @@ way to update a running container's environment in place, and neither does
 production). A stopped project stays stopped.
 
 Ingot deliberately does **not** read your project's `.env`. The project
-directory is bind-mounted, so a framework that reads `.env` itself (Laravel,
+directory is bind-mounted (except in an app set to `ingot mount none`), so a framework that reads `.env` itself (Laravel,
 for example) already sees every edit instantly with no restart. Injecting
 those same keys as real env vars would only shadow the file with a stale
 copy.
 
 `SERVER_NAME`, `SERVER_ROOT`, `HTTPS`, and `PORT` are reserved for Ingot
 itself and can't be set with `ingot env set`. In a Laravel for Rust project,
-the reserved ones are `SERVER_HOST`, `SERVER_PORT` and `PORT`.
+the reserved ones are `SERVER_HOST`, `SERVER_PORT` and `PORT`, and in an app
+in another language, only `PORT`.
 
 ## Environment variables
 

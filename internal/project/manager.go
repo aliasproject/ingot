@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"os/user"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -83,6 +84,17 @@ type Project struct {
 	// INGOT_IDLE_TIMEOUT, "off" to never stop it, or its own timeout.
 	Idle string
 
+	// Port is the port an app project (RuntimeApp) listens on, from the
+	// ingot.project.port label (`ingot port`). Empty means DefaultPort; see
+	// AppPort, which every reader should use.
+	Port string
+
+	// Mount is how an app project's folder reaches its container, from the
+	// ingot.project.mount label (`ingot mount`): MountNone, MountWorkdir or
+	// an absolute path. Empty means DefaultMountPath; see MountSetting,
+	// which every reader should use.
+	Mount string
+
 	// rebuildImage makes createContainer build a Dockerfile project's image
 	// even though one already exists (Rebuild, ChangeImage). Other recreates
 	// (env, idle, PHP version, server root) reuse it, so they never prompt
@@ -109,6 +121,8 @@ type ImageChoice struct {
 	BuildArgs      map[string]string
 	Framework      string
 	Runtime        string
+	Port           string
+	Mount          string
 }
 
 // GetCurrentProject returns the current project based on working directory
@@ -199,6 +213,8 @@ func (m *Manager) GetCurrentProject() (*Project, error) {
 		Runtime:        runtime,
 		Env:            env,
 		Idle:           info.Labels[idle.IdleLabel],
+		Port:           info.Labels[idle.PortLabel],
+		Mount:          info.Labels[mountLabel],
 	}, nil
 }
 
@@ -400,6 +416,12 @@ func (m *Manager) Start(phpVersion string, imageChoice ImageChoice, serverRoot .
 	}
 	if imageChoice.Framework != "" {
 		project.Framework = imageChoice.Framework
+	}
+	if imageChoice.Port != "" {
+		project.Port = imageChoice.Port
+	}
+	if imageChoice.Mount != "" {
+		project.Mount = imageChoice.Mount
 	}
 
 	// Check if container exists
@@ -608,6 +630,12 @@ func (m *Manager) ChangeImage(choice ImageChoice) error {
 	if choice.Runtime != "" {
 		project.Runtime = choice.Runtime
 	}
+	if choice.Port != "" {
+		project.Port = choice.Port
+	}
+	if choice.Mount != "" {
+		project.Mount = choice.Mount
+	}
 	project.rebuildImage = true
 	m.prepareBuild(project)
 
@@ -789,6 +817,7 @@ func (m *Manager) List() ([]*Project, error) {
 			Path:       info.Labels["ingot.project.path"],
 			PHPVersion: phpVersion,
 			Runtime:    runtime,
+			Port:       info.Labels[idle.PortLabel],
 			Status:     status,
 			Container:  containerName,
 			URL:        fmt.Sprintf("https://%s.test", name),
@@ -872,7 +901,7 @@ func (m *Manager) Exec(command []string, interactive bool) error {
 		return fmt.Errorf("project container is not running")
 	}
 
-	err = m.docker.ExecCommand(project.Container, interactive, hostUser(), command...)
+	err = m.docker.ExecCommand(project.Container, interactive, project.execUser(), command...)
 	if err != nil {
 		// Check for common error patterns and provide better messages
 		errStr := err.Error()
@@ -914,10 +943,11 @@ func (m *Manager) OpenShell(userOverride string) error {
 
 	// Use the caller-supplied user when provided; otherwise fall back to the
 	// host user so that files touched in the shell keep the same owner as
-	// the mounted project files.
+	// the mounted project files (or, for an app with nothing mounted, the
+	// image's own user, who owns what it built).
 	u := userOverride
 	if u == "" {
-		u = hostUser()
+		u = project.execUser()
 	}
 
 	return m.docker.ExecCommand(project.Container, true, u, "sh")
@@ -1058,6 +1088,9 @@ func (m *Manager) resolveImage(project *Project) (string, error) {
 			return "", fmt.Errorf("project has image_type=custom but no image_source set")
 		}
 	default: // "prebuilt"
+		if project.IsApp() {
+			return "", fmt.Errorf("an app runs from its own image: use 'ingot image dockerfile' or 'ingot image pull <image>'")
+		}
 		image := m.ImageReference(project)
 		if err := m.pullOrUseLocal(image); err != nil {
 			return "", err
@@ -1208,17 +1241,39 @@ func (m *Manager) createContainer(project *Project) error {
 	// fallback.
 	envVars := containerEnv(project)
 
+	// The project folder is bind-mounted where the image expects it: /app
+	// for PHP and Laravel for Rust, and for an app wherever its mount
+	// setting says, or nowhere, so a Dockerfile that builds into /app isn't
+	// hidden by the mount. Only a container with the folder mounted runs as
+	// the host user (see hostUIDRootGroup); without one it runs as the user
+	// its image chose, which is what the image was built and tested with.
+	target := mountTarget(project.MountSetting(), "")
+	if project.MountSetting() == MountWorkdir {
+		workdir, err := m.imageWorkdir(image)
+		target = mountTarget(MountWorkdir, workdir)
+		switch {
+		case err != nil:
+			fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Couldn't read %s's working directory (%v), so the project is mounted at %s. If its server runs elsewhere, use 'ingot mount <path>'.\n", image, err, target)
+		case target != path.Clean(workdir):
+			fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" %s sets no working directory, so the project is mounted at %s. If its server runs elsewhere, use 'ingot mount <path>'.\n", image, target)
+		}
+	}
+	volumes := runtimeVolumes(project)
+	containerUser := ""
+	if project.runsAsHostUser() {
+		volumes = append([]string{fmt.Sprintf("%s:%s", project.Path, target)}, volumes...)
+		containerUser = hostUIDRootGroup()
+	}
+
 	// Create container configuration
 	containerConfig := &docker.ContainerConfig{
-		Name:     project.Container,
-		Image:    image,
-		Detached: true,
-		Restart:  "unless-stopped",
-		Network:  networkConfig.BridgeName,
-		User:     hostUIDRootGroup(),
-		Volumes: append([]string{
-			fmt.Sprintf("%s:/app", project.Path),
-		}, runtimeVolumes(project)...),
+		Name:        project.Container,
+		Image:       image,
+		Detached:    true,
+		Restart:     "unless-stopped",
+		Network:     networkConfig.BridgeName,
+		User:        containerUser,
+		Volumes:     volumes,
 		Environment: envVars,
 		Labels: map[string]string{
 			"ingot.project.name":            project.Name,
@@ -1235,6 +1290,8 @@ func (m *Manager) createContainer(project *Project) error {
 			runtimeLabel:                    project.Runtime,
 			envLabel:                        serializeEnv(project.Env),
 			idle.IdleLabel:                  project.Idle,
+			idle.PortLabel:                  appPortLabel(project),
+			mountLabel:                      mountLabelValue(project),
 		},
 		DNS: dnsServers,
 	}

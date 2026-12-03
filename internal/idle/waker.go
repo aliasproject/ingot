@@ -27,7 +27,8 @@ var validProject = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 type Waker struct {
 	Engine Engine
 	// Ready reports whether the project's server accepts connections yet.
-	// Defaults to dialing <container>:80 on the shared network.
+	// Defaults to dialing the container on its port (PortLabel, else 80) on
+	// the shared network.
 	Ready       func(ctx context.Context, container string) bool
 	WakeTimeout time.Duration
 	Log         *log.Logger
@@ -78,7 +79,7 @@ func (w *Waker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 
 	switch {
-	case w.inProgress(c.ID) != nil || !c.Running || !w.ready(ctx, c.Name):
+	case w.inProgress(c.ID) != nil || !c.Running || !w.ready(ctx, c):
 		if err := w.wakeOnce(c); err != nil {
 			w.Log.Printf("waking %s: %v", project, err)
 			page(rw, http.StatusGatewayTimeout, "Project didn't start",
@@ -153,7 +154,7 @@ func (w *Waker) start(ctx context.Context, c *Container) error {
 		return err
 	}
 	for i := 1; ; i++ {
-		if w.ready(ctx, c.Name) {
+		if w.ready(ctx, c) {
 			return nil
 		}
 		select {
@@ -174,18 +175,28 @@ func (w *Waker) start(ctx context.Context, c *Container) error {
 	}
 }
 
-func (w *Waker) ready(ctx context.Context, container string) bool {
+func (w *Waker) ready(ctx context.Context, c *Container) bool {
 	if w.Ready != nil {
-		return w.Ready(ctx, container)
+		return w.Ready(ctx, c.Name)
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(container, "80"))
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", ReadyAddress(c))
 	if err != nil {
 		return false
 	}
 	conn.Close()
 	return true
+}
+
+// ReadyAddress is where the waker checks that a project's server accepts
+// connections: its container on its port, on the shared network.
+func ReadyAddress(c *Container) string {
+	port := c.Port
+	if port == "" {
+		port = "80"
+	}
+	return net.JoinHostPort(c.Name, port)
 }
 
 func page(rw http.ResponseWriter, status int, title, detail string) {
