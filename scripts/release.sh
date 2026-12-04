@@ -9,9 +9,9 @@
 # If a release stops partway (a failed image push, a tag that couldn't be
 # signed, an upload that died), run the same command again from the same
 # commit. It skips the version commit and the tag when they're already made,
-# rebuilds and re-pushes the binaries and images (nothing uses that version's
-# images until the release is published), and finishes a draft release. A
-# version that's already published is refused before anything is rebuilt.
+# rebuilds and re-pushes the binaries and images (only a CLI built from the
+# unreleased bump commit pulls those tags yet), and finishes a draft release.
+# A version that's already published is refused before anything is rebuilt.
 set -e
 
 # Configuration
@@ -32,7 +32,7 @@ if [ -z "$VERSION" ]; then
 fi
 
 NOTES="${2:-Bug fixes and improvements}"
-NOTES_GIVEN="${2+yes}"
+NOTES_GIVEN="${2:+yes}"
 
 # Plain X.Y.Z only: the version goes into the config.go sed and grep below.
 if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -50,7 +50,7 @@ release_state() {
     local out
     if out=$(gh release view "v${VERSION}" --repo "$GH_REPO" --json isDraft -q .isDraft 2>&1); then
         if [ "$out" = "true" ]; then echo draft; else echo published; fi
-    elif echo "$out" | grep -qi "not found"; then
+    elif echo "$out" | grep -q "^release not found"; then
         echo none
     else
         echo -e "${RED}Error: couldn't check for an existing v${VERSION} release: ${out}${NC}" >&2
@@ -99,10 +99,16 @@ else
 fi
 
 # A tag left on another commit (the bump was amended or rebased after a
-# failed run) stops the release here, before any image is pushed.
+# failed run, or another clone tagged it) stops the release here, before any
+# image is pushed.
 if git -C "$REPO_ROOT" rev-parse -q --verify "refs/tags/v${VERSION}" >/dev/null &&
     [ "$(git -C "$REPO_ROOT" rev-parse "v${VERSION}^{commit}")" != "$(git -C "$REPO_ROOT" rev-parse HEAD)" ]; then
     echo -e "${RED}Error: tag v${VERSION} already exists on another commit${NC}"
+    exit 1
+fi
+REMOTE_TAG=$(git -C "$REPO_ROOT" ls-remote --tags origin "refs/tags/v${VERSION}^{}" | cut -f1)
+if [ -n "$REMOTE_TAG" ] && [ "$REMOTE_TAG" != "$(git -C "$REPO_ROOT" rev-parse HEAD)" ]; then
+    echo -e "${RED}Error: tag v${VERSION} on origin is on another commit${NC}"
     exit 1
 fi
 
