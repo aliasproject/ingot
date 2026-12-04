@@ -330,4 +330,19 @@ func TestStartThatRunsOutOfTimePointsAtTheIdleLog(t *testing.T) {
 	if body := rw.Body.String(); !strings.Contains(body, `data-command="ingot logs idle"`) {
 		t.Errorf("status %d: a start that ran out of time doesn't point at ingot logs idle", rw.Code)
 	}
+	if !strings.Contains(rw.Body.String(), "in time") {
+		t.Error("a start that ran out of time is described as refused")
+	}
+}
+
+func TestUnlabelledContainerIsNotSentToIngotLs(t *testing.T) {
+	// ingot ls lists only labelled containers, so it can't show this one.
+	other := shop(false)
+	other.Project = ""
+	f := newFakeEngine(other)
+	rw := httptest.NewRecorder()
+	newWaker(f).ServeHTTP(rw, wakeRequest(http.MethodGet, "/", "shop"))
+	if body := rw.Body.String(); rw.Code != http.StatusNotFound || f.starts != 0 || strings.Contains(body, `id="copy"`) || !strings.Contains(body, "ingot_php_shop") {
+		t.Errorf("status %d, starts %d: want a 404 naming ingot_php_shop with no command", rw.Code, f.starts)
+	}
 }

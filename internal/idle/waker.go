@@ -79,12 +79,14 @@ func (w *Waker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		// Only ever start containers ingot created for this project. Running
 		// ingot start would act on the other project's container, so there's
 		// no command to offer.
-		owner := "belongs to another project"
+		d := pageData{Status: http.StatusNotFound, Title: "No project here", Command: "ingot ls",
+			Detail: fmt.Sprintf("The container named for %s belongs to another project, so Ingot won't start it. See which projects Ingot knows:", project)}
 		if c.Project == "" {
-			owner = "wasn't created by Ingot"
+			// ingot ls lists only labelled containers, so it wouldn't show this one.
+			d.Command = ""
+			d.Detail = fmt.Sprintf("The container named ingot_php_%s wasn't created by Ingot, so Ingot won't start it. Rename or remove that container to use the name.", project)
 		}
-		w.page(rw, pageData{Status: http.StatusNotFound, Title: "No project here", Command: "ingot ls",
-			Detail: fmt.Sprintf("The container named for %s %s, so Ingot won't start it. See which projects Ingot knows:", project, owner)})
+		w.page(rw, d)
 		return
 	}
 	if err != nil {
@@ -110,10 +112,15 @@ func (w *Waker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 				w.page(rw, pageData{Status: http.StatusGatewayTimeout, Title: "Project didn't start", Project: project, Command: "ingot logs",
 					Detail: fmt.Sprintf("%s %s. Check its logs from the project's folder:", project, errNotReady)})
 			} else {
-				// Docker refused to start it, so the container has no log of
-				// it: the reason is in this service's log, from any folder.
+				// Docker refused to start it, or didn't answer in time, so the
+				// container may have no log of it: the reason is in this
+				// service's log, from any folder.
+				what := "Docker couldn't start %s."
+				if errors.Is(err, context.DeadlineExceeded) {
+					what = "Docker didn't start %s in time. Reload in a moment, or if it still fails,"
+				}
 				w.page(rw, pageData{Status: http.StatusGatewayTimeout, Title: "Project didn't start", Command: "ingot logs idle",
-					Detail: fmt.Sprintf("Docker couldn't start %s. The idle service's log says why:", project)})
+					Detail: fmt.Sprintf(what+" The idle service's log says why:", project)})
 			}
 			return
 		}
@@ -236,7 +243,11 @@ func ReadyAddress(c *Container) string {
 //go:embed page.html
 var pageHTML string
 
-var pageTemplate = template.Must(template.New("page").Parse(pageHTML))
+// Parsed on first use: the CLI imports this package (ReadyAddress) but never
+// serves a page, so it shouldn't parse the template at every start.
+var pageTemplate = sync.OnceValue(func() *template.Template {
+	return template.Must(template.New("page").Parse(pageHTML))
+})
 
 // pageData fills in page.html. Command, when set, is shown with a button
 // that copies it, after a cd into the project's folder when Project is set.
@@ -251,7 +262,7 @@ type pageData struct {
 func (w *Waker) page(rw http.ResponseWriter, d pageData) {
 	// Rendered in full first, so a template error never sends half a page.
 	var buf bytes.Buffer
-	if err := pageTemplate.Execute(&buf, d); err != nil {
+	if err := pageTemplate().Execute(&buf, d); err != nil {
 		w.Log.Printf("rendering the %d page: %v", d.Status, err)
 		rw.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		rw.Header().Set("Cache-Control", "no-store")
