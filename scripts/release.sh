@@ -32,6 +32,13 @@ if [ -z "$VERSION" ]; then
 fi
 
 NOTES="${2:-Bug fixes and improvements}"
+NOTES_GIVEN="${2+yes}"
+
+# Plain X.Y.Z only: the version goes into the config.go sed and grep below.
+if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo -e "${RED}Error: version must look like 2.4.1${NC}"
+    exit 1
+fi
 
 REPO_ROOT="$(cd .. && pwd)"
 GH_REPO="aliasproject/ingot"
@@ -89,6 +96,14 @@ else
 
     git -C "$REPO_ROOT" add internal/config/config.go
     git -C "$REPO_ROOT" commit -m "Bump version to ${VERSION}"
+fi
+
+# A tag left on another commit (the bump was amended or rebased after a
+# failed run) stops the release here, before any image is pushed.
+if git -C "$REPO_ROOT" rev-parse -q --verify "refs/tags/v${VERSION}" >/dev/null &&
+    [ "$(git -C "$REPO_ROOT" rev-parse "v${VERSION}^{commit}")" != "$(git -C "$REPO_ROOT" rev-parse HEAD)" ]; then
+    echo -e "${RED}Error: tag v${VERSION} already exists on another commit${NC}"
+    exit 1
 fi
 
 # Build directory
@@ -184,7 +199,10 @@ RELEASE_STATE=$(release_state)
 if [ "$RELEASE_STATE" = "draft" ]; then
     echo "Finishing the draft release v${VERSION}..."
     gh release upload "v${VERSION}" "${ASSETS[@]}" --repo "$GH_REPO" --clobber
-    gh release edit "v${VERSION}" --repo "$GH_REPO" --draft=false --title "v${VERSION}" --notes "$NOTES"
+    # Keep the draft's notes unless this run was given new ones.
+    EDIT_NOTES=()
+    if [ -n "$NOTES_GIVEN" ]; then EDIT_NOTES=(--notes "$NOTES"); fi
+    gh release edit "v${VERSION}" --repo "$GH_REPO" --draft=false --title "v${VERSION}" "${EDIT_NOTES[@]}"
 else
     gh release create "v${VERSION}" "${ASSETS[@]}" \
         --repo "$GH_REPO" \
