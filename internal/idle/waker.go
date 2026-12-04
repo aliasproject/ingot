@@ -2,9 +2,10 @@ package idle
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
-	"html"
+	"html/template"
 	"log"
 	"net"
 	"net/http"
@@ -61,7 +62,8 @@ func (w *Waker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 
 	project := r.Header.Get(ProjectHeader)
 	if !validProject.MatchString(project) {
-		page(rw, http.StatusBadRequest, "Unknown project", "This request didn't name a project.")
+		page(rw, pageData{Status: http.StatusBadRequest, Title: "Unknown project",
+			Detail: "This request didn't name a project."})
 		return
 	}
 
@@ -69,12 +71,13 @@ func (w *Waker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	c, err := w.Engine.Inspect(ctx, "ingot_php_"+project)
 	if errors.Is(err, ErrNotFound) || (err == nil && c.Project != project) {
 		// Only ever start containers ingot created for this project.
-		page(rw, http.StatusNotFound, "No project here", fmt.Sprintf("There's no container for %s. Run 'ingot start' in the project.", project))
+		page(rw, pageData{Status: http.StatusNotFound, Title: "No project here", Project: project, Command: "ingot start",
+			Detail: fmt.Sprintf("There's no container for %s. Start it from the project's folder:", project)})
 		return
 	}
 	if err != nil {
 		w.Log.Printf("inspecting %s: %v", project, err)
-		page(rw, http.StatusBadGateway, "Couldn't check the project", err.Error())
+		page(rw, pageData{Status: http.StatusBadGateway, Title: "Couldn't check the project", Detail: err.Error()})
 		return
 	}
 
@@ -82,16 +85,16 @@ func (w *Waker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	case w.inProgress(c.ID) != nil || !c.Running || !w.ready(ctx, c):
 		if err := w.wakeOnce(c); err != nil {
 			w.Log.Printf("waking %s: %v", project, err)
-			page(rw, http.StatusGatewayTimeout, "Project didn't start",
-				fmt.Sprintf("%s: %v. Check 'ingot logs'.", project, err))
+			page(rw, pageData{Status: http.StatusGatewayTimeout, Title: "Project didn't start", Project: project, Command: "ingot logs",
+				Detail: fmt.Sprintf("%s: %v. Check its logs from the project's folder:", project, err)})
 			return
 		}
 	case !c.StartedWithin(recentStart, time.Now()):
 		// Caddy failed to reach a container that has been up and listening
 		// for a while, so starting it again won't help - and redirecting
 		// would loop.
-		page(rw, http.StatusBadGateway, "Project isn't responding",
-			fmt.Sprintf("%s is running but the request to it failed. Check 'ingot logs'.", project))
+		page(rw, pageData{Status: http.StatusBadGateway, Title: "Project isn't responding", Project: project, Command: "ingot logs",
+			Detail: fmt.Sprintf("%s is running but the request to it failed. Check its logs from the project's folder:", project)})
 		return
 	}
 	// Otherwise it's up because a wake just finished: retry as well.
@@ -199,11 +202,30 @@ func ReadyAddress(c *Container) string {
 	return net.JoinHostPort(c.Name, port)
 }
 
-func page(rw http.ResponseWriter, status int, title, detail string) {
+// pageHTML is the waker's error page, in the look of the proxy's "No project
+// here" page. Embedded because the image is scratch: there's no file to read.
+//
+//go:embed page.html
+var pageHTML string
+
+var pageTemplate = template.Must(template.New("page").Parse(pageHTML))
+
+// pageData fills in page.html. Command, when set, is shown with a cd into
+// the project's folder (Project) and a button that copies it.
+type pageData struct {
+	Status  int
+	Title   string
+	Detail  string
+	Project string
+	Command string
+}
+
+func page(rw http.ResponseWriter, d pageData) {
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	rw.Header().Set("Cache-Control", "no-store")
-	rw.WriteHeader(status)
-	fmt.Fprintf(rw, `<!doctype html><meta charset="utf-8"><title>%[1]s</title>
-<body style="font-family:system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem">
-<h1>%[1]s</h1><p>%[2]s</p></body>`, html.EscapeString(title), html.EscapeString(detail))
+	rw.WriteHeader(d.Status)
+	if err := pageTemplate.Execute(rw, d); err != nil {
+		// The status is already sent; the page is cut short, nothing more.
+		fmt.Fprintf(rw, "\n<!-- %s -->", template.HTMLEscapeString(err.Error()))
+	}
 }

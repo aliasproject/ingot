@@ -257,3 +257,28 @@ func TestWakeDuringAStopStartsItOnceTheStopFinishes(t *testing.T) {
 		t.Fatalf("starts = %d, want a second start after the stop finished", f.starts)
 	}
 }
+
+func TestPageShowsTheCommandAndEscapesValues(t *testing.T) {
+	rw := httptest.NewRecorder()
+	page(rw, pageData{Status: http.StatusNotFound, Title: "No project here", Project: "a<b", Command: "ingot start",
+		Detail: "There's no container for a<b."})
+	body := rw.Body.String()
+	if rw.Code != http.StatusNotFound || rw.Header().Get("Content-Type") != "text/html; charset=utf-8" {
+		t.Fatalf("got %d %q", rw.Code, rw.Header().Get("Content-Type"))
+	}
+	for _, want := range []string{"<title>No project here</title>", "404</span>", "cd path/to/a&lt;b", `data-command="ingot start"`, "Copy ingot start"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page is missing %q", want)
+		}
+	}
+	if strings.Contains(body, "a<b") {
+		t.Error("project name isn't escaped")
+	}
+
+	// Without a command there's no code block or copy button.
+	rw = httptest.NewRecorder()
+	page(rw, pageData{Status: http.StatusBadRequest, Title: "Unknown project", Detail: "This request didn't name a project."})
+	if strings.Contains(rw.Body.String(), `id="copy"`) {
+		t.Error("page without a command shows a copy button")
+	}
+}
