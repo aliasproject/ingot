@@ -90,11 +90,10 @@ func databaseFromContainer(info *docker.ContainerInfo) (name string, db config.D
 	return name, db, true
 }
 
-// orphanVolumes returns, for each database name with no container, the
-// version of its one volume. A name with volumes for more than one version
-// is reported in ambiguous instead: which one to run is the user's call.
-func orphanVolumes(volumes []string, known map[string]config.DatabaseConfig) (found map[string]string, ambiguous map[string][]string) {
-	byName := map[string][]string{}
+// candidateVolumes returns the database volumes whose database has no
+// container: the ones loadDatabases might start again.
+func candidateVolumes(volumes []string, known map[string]config.DatabaseConfig) []string {
+	var out []string
 	for _, v := range volumes {
 		m := databaseVolume.FindStringSubmatch(v)
 		if m == nil {
@@ -103,6 +102,23 @@ func orphanVolumes(volumes []string, known map[string]config.DatabaseConfig) (fo
 		if _, ok := known[m[1]]; ok {
 			continue
 		}
+		out = append(out, v)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// orphanVolumes returns, for each database name with no container, the
+// version of its one volume, leaving out the volumes in skip (marked by
+// `ingot database remove`). A name with volumes for more than one version
+// is reported in ambiguous instead: which one to run is the user's call.
+func orphanVolumes(volumes []string, known map[string]config.DatabaseConfig, skip map[string]bool) (found map[string]string, ambiguous map[string][]string) {
+	byName := map[string][]string{}
+	for _, v := range candidateVolumes(volumes, known) {
+		if skip[v] {
+			continue
+		}
+		m := databaseVolume.FindStringSubmatch(v)
 		byName[m[1]] = append(byName[m[1]], m[2])
 	}
 
@@ -129,7 +145,8 @@ func orphanVolumes(volumes []string, known map[string]config.DatabaseConfig) (fo
 //
 // Databases already in the config (added by this command) are kept as they
 // are. Errors are warnings: a command that doesn't need the databases
-// shouldn't fail because Docker couldn't list them.
+// shouldn't fail because Docker couldn't list them, and one container or
+// volume that can't be read doesn't hide the others.
 func (m *Manager) loadDatabases() {
 	m.dbMu.Lock()
 	defer m.dbMu.Unlock()
@@ -138,17 +155,15 @@ func (m *Manager) loadDatabases() {
 	}
 	m.dbLoaded = true
 
-	if err := m.discoverDatabases(); err != nil {
-		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Couldn't read the configured databases from Docker: %v\n", err)
+	warn := func(format string, args ...any) {
+		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: "+format+"\n", args...)
 	}
-}
-
-func (m *Manager) discoverDatabases() error {
 	known := m.config.GetDatabases()
 
 	containers, err := m.docker.ListContainers("label=com.docker.compose.project=ingot")
 	if err != nil {
-		return err
+		warn("Couldn't read the configured databases from Docker: %v", err)
+		return
 	}
 	for _, c := range containers {
 		if c == "" {
@@ -159,7 +174,8 @@ func (m *Manager) discoverDatabases() error {
 			continue
 		}
 		if err != nil {
-			return err
+			warn("Couldn't check whether %s is a database: %v", c, err)
+			continue
 		}
 		name, db, ok := databaseFromContainer(info)
 		if !ok {
@@ -168,24 +184,37 @@ func (m *Manager) discoverDatabases() error {
 		if _, exists := known[name]; exists {
 			continue
 		}
-		if err := m.config.AddDatabase(name, db.Type, db.Version, db.Port); err != nil {
-			return err
-		}
+		m.config.AddDatabase(name, db.Type, db.Version, db.Port)
 		known[name] = db
 	}
 
 	volumes, err := m.docker.ListVolumes("name=ingot_")
 	if err != nil {
-		return err
+		warn("Couldn't list the database volumes: %v", err)
+		return
 	}
-	found, ambiguous := orphanVolumes(volumes, known)
+	// Marked volumes are left out before the versions are counted, so a
+	// removed version never makes the one in use ambiguous.
+	skip := map[string]bool{}
+	for _, v := range candidateVolumes(volumes, known) {
+		removed, err := m.markedRemoved(v)
+		if err != nil {
+			warn("Couldn't check whether %s was removed, so it isn't started: %v", v, err)
+			skip[v] = true
+			continue
+		}
+		if removed {
+			skip[v] = true
+		}
+	}
+	found, ambiguous := orphanVolumes(volumes, known, skip)
 
 	for name, versions := range ambiguous {
 		names := make([]string, len(versions))
 		for i, v := range versions {
 			names[i] = databaseVolumeName(name, v)
 		}
-		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Found %s data for more than one version (%s) and no container, so neither is started. Run 'ingot database add' and pick the version to use.\n", name, strings.Join(names, ", "))
+		warn("Found %s data for more than one version (%s) and no container, so neither is started. Run 'ingot database add' and pick the version to use, or delete the one you don't need with 'docker volume rm'.", name, strings.Join(names, ", "))
 	}
 
 	// Sorted, so ports are handed out the same way every time.
@@ -196,20 +225,27 @@ func (m *Manager) discoverDatabases() error {
 	sort.Strings(names)
 	for _, name := range names {
 		version := found[name]
-		volume := databaseVolumeName(name, version)
-		removed, err := m.markedRemoved(volume)
-		if err != nil {
-			fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Couldn't check whether %s was removed, so it isn't started: %v\n", volume, err)
-			continue
-		}
-		if removed {
-			continue
-		}
 		port := m.findAvailablePort(name, known)
-		if err := m.config.AddDatabase(name, name, version, port); err != nil {
-			return err
-		}
+		m.config.AddDatabase(name, name, version, port)
 		known[name] = config.DatabaseConfig{Type: name, Version: version, Port: port}
+		fmt.Printf(utils.Colorize("[INFO]", utils.ColorBlue)+" Found %s data in %s with no container: 'ingot global start' runs it again on port %s.\n", name, databaseVolumeName(name, version), port)
+	}
+}
+
+// clearRemovedMarks deletes the removed marker from the volume of every
+// configured database, so a database Ingot runs is always one the next
+// start would bring back. A database added again after `ingot database
+// remove`, by `database add` or the installer, uses its old data.
+func (m *Manager) clearRemovedMarks() error {
+	databases := m.config.GetDatabases()
+	for _, name := range sortedDatabaseNames(databases) {
+		volume := databaseVolumeName(name, databases[name].Version)
+		if !m.docker.VolumeExists(volume) {
+			continue
+		}
+		if err := m.docker.RemoveFileFromVolume(volume, removedMarker); err != nil {
+			return fmt.Errorf("failed to clear the removed mark on %s: %w", volume, err)
+		}
 	}
 	return nil
 }

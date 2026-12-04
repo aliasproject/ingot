@@ -94,7 +94,7 @@ func TestOrphanVolumes(t *testing.T) {
 		"other_mysql-8.0",
 	}
 
-	found, ambiguous := orphanVolumes(volumes, map[string]config.DatabaseConfig{})
+	found, ambiguous := orphanVolumes(volumes, map[string]config.DatabaseConfig{}, nil)
 	if want := map[string]string{"mysql": "8.0"}; !reflect.DeepEqual(found, want) {
 		t.Errorf("found = %v, want %v", found, want)
 	}
@@ -102,11 +102,18 @@ func TestOrphanVolumes(t *testing.T) {
 		t.Errorf("ambiguous = %v, want %v", ambiguous, want)
 	}
 
+	// A version removed with `ingot database remove` doesn't count: the
+	// other one is started.
+	found, ambiguous = orphanVolumes(volumes, map[string]config.DatabaseConfig{}, map[string]bool{"ingot_postgresql-15": true})
+	if want := map[string]string{"mysql": "8.0", "postgresql": "16"}; !reflect.DeepEqual(found, want) || len(ambiguous) != 0 {
+		t.Errorf("with 15 removed: found = %v, ambiguous = %v; want %v and none", found, ambiguous, want)
+	}
+
 	// A database with a container is never taken from its volumes.
 	found, ambiguous = orphanVolumes(volumes, map[string]config.DatabaseConfig{
 		"mysql":      {Type: "mysql", Version: "8.0", Port: "3306"},
 		"postgresql": {Type: "postgresql", Version: "16", Port: "5432"},
-	})
+	}, nil)
 	if len(found) != 0 || len(ambiguous) != 0 {
 		t.Errorf("got found %v, ambiguous %v; want neither", found, ambiguous)
 	}

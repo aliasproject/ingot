@@ -244,6 +244,9 @@ func (m *Manager) Start() error {
 	// The compose config must name every database, or compose leaves a
 	// database container out of date (and a removed one gone).
 	m.loadDatabases()
+	if err := m.clearRemovedMarks(); err != nil {
+		return err
+	}
 
 	// Generate compose configuration
 	composeContent := m.generateComposeConfig(hostIP)
@@ -757,9 +760,9 @@ func (m *Manager) AddDatabase(name, dbType, version string) error {
 
 	// Check if database type already exists (since name is now the database type)
 	databases := m.config.GetDatabases()
-	if _, exists := databases[name]; exists {
+	if existing, exists := databases[name]; exists {
 		m.mu.Unlock()
-		return fmt.Errorf("database type '%s' is already configured", dbType)
+		return fmt.Errorf("%s is already configured (version %s, data in %s). Run 'ingot database remove' first to use another version", dbType, existing.Version, databaseVolumeName(name, existing.Version))
 	}
 
 	// Find an available port
@@ -776,11 +779,6 @@ func (m *Manager) AddDatabase(name, dbType, version string) error {
 	if err := m.docker.CreateVolume(volumeName); err != nil {
 		m.mu.Unlock()
 		return fmt.Errorf("failed to create volume: %w", err)
-	}
-	// Data kept by an earlier `ingot database remove` is used again.
-	if err := m.docker.RemoveFileFromVolume(volumeName, removedMarker); err != nil {
-		m.mu.Unlock()
-		return fmt.Errorf("failed to clear the removed mark on %s: %w", volumeName, err)
 	}
 
 	// Display name for output
@@ -841,15 +839,24 @@ func (m *Manager) RemoveDatabase(name string) (string, error) {
 	}
 	volume := databaseVolumeName(name, dbConfig.Version)
 
-	// Mark first: if removing the container then fails, the next start
-	// still leaves the database alone rather than half-removing it.
-	if err := m.docker.WriteFileToVolume(volume, removedMarker, []byte("Removed by ingot database remove. ingot database add uses this data again.\n")); err != nil {
-		return "", fmt.Errorf("failed to mark %s as removed: %w", volume, err)
+	// Mark first, so a command stopped between the two steps leaves the
+	// database alone on the next start rather than bringing it back. Only
+	// a volume that exists: writing to a missing one would create it.
+	marked := false
+	if m.docker.VolumeExists(volume) {
+		if err := m.docker.WriteFileToVolume(volume, removedMarker, []byte("Removed by ingot database remove. ingot database add uses this data again.\n")); err != nil {
+			return "", fmt.Errorf("failed to mark %s as removed: %w", volume, err)
+		}
+		marked = true
 	}
 
 	container := "ingot_" + name
 	if m.docker.ContainerExists(container) {
 		if err := m.docker.RemoveContainer(container, true); err != nil {
+			// The database still runs, so don't leave it marked.
+			if marked {
+				m.docker.RemoveFileFromVolume(volume, removedMarker)
+			}
 			return "", fmt.Errorf("failed to remove %s: %w", container, err)
 		}
 	}
