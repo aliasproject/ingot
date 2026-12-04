@@ -8,7 +8,7 @@ import (
 
 const (
 	// Version is the current version of Ingot
-	Version = "2.4.2"
+	Version = "2.4.3"
 
 	// ClientID is the GitHub OAuth application client ID
 	ClientID = "178c6fc778ccc68e1d6a"
