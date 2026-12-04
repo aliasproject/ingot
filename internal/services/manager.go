@@ -296,7 +296,8 @@ func (m *Manager) WriteBaseConfig() error {
 // service. They're copies in the ingot_vhosts volume, so replacing the
 // binary (`ingot update`) leaves the old ones live until something rewrites
 // them; the update runs this through the new binary. A running ingot_idle
-// moves to this binary's image too (refreshIdle); if that fails, Refresh
+// moves to this binary's image too, and a missing one is started while the
+// proxy runs (refreshIdle); if that fails, Refresh
 // warns and still succeeds, since the waker keeps running its old version.
 // It reports false, and writes nothing, when global services were never set
 // up.
@@ -318,10 +319,10 @@ func (m *Manager) Refresh() (bool, error) {
 			return false, fmt.Errorf("failed to reload Caddy: %w", err)
 		}
 	}
-	if moved, err := m.refreshIdle(); err != nil {
+	if moved, err := m.refreshIdle(proxy.State == "running"); err != nil {
 		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Couldn't move the idle waker to this version: %v. Run 'ingot global refresh' to try again.\n", err)
 	} else if moved {
-		fmt.Println(utils.Colorize("[INFO]", utils.ColorBlue) + " Idle waker moved to " + config.IdleImage)
+		fmt.Println(utils.Colorize("[INFO]", utils.ColorBlue) + " Idle waker now runs " + config.IdleImage)
 	}
 	return true, nil
 }

@@ -63,8 +63,9 @@ request arriving mid-pause can't start one again.
 moves a running waker to the new version's image (through `ingot global
 refresh`). It keeps its timeout unless `INGOT_IDLE_TIMEOUT` is set in that
 shell, as with `ingot global start`. If the new image can't be pulled, the
-old waker keeps running, and `ingot global refresh` tries again. A stopped
-waker moves at the next `ingot global start`.
+old waker keeps running, and `ingot global refresh` tries again. While the
+proxy runs, a refresh also starts a waker that's missing. A stopped waker
+moves at the next `ingot global start`.
 
 `ingot exec`, `ingot shell` and `ingot share` start a sleeping project
 themselves. `ingot list` and `ingot status` show such a project as
