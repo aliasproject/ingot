@@ -333,6 +333,9 @@ func TestStartThatRunsOutOfTimePointsAtTheIdleLog(t *testing.T) {
 	if !strings.Contains(rw.Body.String(), "in time") {
 		t.Error("a start that ran out of time is described as refused")
 	}
+	if !strings.Contains(rw.Body.String(), "if it still fails, the idle service") {
+		t.Error("the sentence about the idle log isn't one sentence")
+	}
 }
 
 func TestUnlabelledContainerIsNotSentToIngotLs(t *testing.T) {

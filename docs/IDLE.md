@@ -59,6 +59,17 @@ then shows Caddy's empty 502 until `ingot_idle` is running again, and
 `ingot doctor` reports it. `ingot pause` stops it before the projects, so a
 request arriving mid-pause can't start one again.
 
+`ingot_idle` runs the image that matches the CLI's version. `ingot update`
+moves a running waker to the new version's image (through `ingot global
+refresh`). When it moves, it keeps its timeout unless `INGOT_IDLE_TIMEOUT` is
+set in that shell, as with `ingot global start`. If the new image can't be
+pulled, the old waker keeps running, and `ingot global refresh` tries again.
+While the proxy runs, a refresh also starts a waker that's missing. A
+stopped waker (after `ingot pause`, say) moves at the next `ingot global
+start` or `restart`; `ingot resume` brings back every global service as it
+was, so run `ingot global refresh` after resuming if you updated while
+paused.
+
 `ingot exec`, `ingot shell` and `ingot share` start a sleeping project
 themselves. `ingot list` and `ingot status` show such a project as
 "sleeping".

@@ -1,6 +1,7 @@
 package services
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/aliasproject/ingot/internal/config"
@@ -65,7 +66,7 @@ func (m *Manager) startIdle() error {
 		}
 	}
 
-	return m.docker.RunContainer(&docker.ContainerConfig{
+	err = m.docker.RunContainer(&docker.ContainerConfig{
 		Name:     IdleContainer,
 		Image:    config.IdleImage,
 		Detached: true,
@@ -77,6 +78,54 @@ func (m *Manager) startIdle() error {
 		Environment: map[string]string{"INGOT_IDLE_TIMEOUT": timeout},
 		Labels:      map[string]string{idleTimeoutLabel: timeout},
 	})
+	if err != nil {
+		if exists {
+			// The old waker is gone by now, so say plainly that none runs:
+			// sleeping projects show Caddy's empty 502 until one does.
+			return fmt.Errorf("removed the old %s, but the new one couldn't start, so none is running: %w", IdleContainer, err)
+		}
+		return fmt.Errorf("couldn't start %s: %w", IdleContainer, err)
+	}
+	return nil
+}
+
+// idleNeedsStart reports whether a refresh should run startIdle, given
+// ingot_idle's container (nil when there's none) and whether the proxy runs.
+//   - A running waker on another image moves to image.
+//   - A missing waker is started while the proxy runs, as `global start`
+//     would: it may be gone because an earlier move removed the old one and
+//     the new one didn't start, and the warning then says to run refresh.
+//   - A stopped waker is left alone: it belongs to paused global services
+//     (or was stopped by hand), and the next `global start` moves it.
+func idleNeedsStart(info *docker.ContainerInfo, proxyRunning bool, image string) bool {
+	if info == nil {
+		return proxyRunning
+	}
+	return info.State == "running" && info.Image != image
+}
+
+// refreshIdle brings ingot_idle to this CLI's image, so the waker doesn't
+// stay at the old version after `ingot update` (which runs `global refresh`
+// through the new binary) until the next `global start`; see idleNeedsStart
+// for when. It reports whether it ran one. startIdle keeps the waker's
+// timeout (unless INGOT_IDLE_TIMEOUT is set in this shell, as on `global
+// start`) and, if the new image can't be pulled, leaves the old waker
+// running.
+func (m *Manager) refreshIdle(proxyRunning bool) (bool, error) {
+	info, err := m.docker.InspectContainer(IdleContainer)
+	if errors.Is(err, docker.ErrContainerNotFound) {
+		info, err = nil, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("failed to check %s: %w", IdleContainer, err)
+	}
+	if !idleNeedsStart(info, proxyRunning, config.IdleImage) {
+		return false, nil
+	}
+	if err := m.startIdle(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // StopIdle stops ingot_idle if it's running and returns its name, so a pause

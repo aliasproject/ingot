@@ -146,7 +146,7 @@ project:
 ingot global start
 ingot global stop
 ingot global restart
-ingot global refresh   # rewrite the proxy's config and pages; runs after update
+ingot global refresh   # update the proxy's config and pages and the idle waker; runs after update
 ingot global status
 ```
 
