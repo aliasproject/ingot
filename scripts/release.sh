@@ -5,6 +5,10 @@
 # the binaries attached. Releases are distributed via GitHub Releases
 # directly (internal/updater checks the GitHub API) -- there's no separate
 # manifest/cloud-storage upload step.
+#
+# Every step can be rerun: if a release stops partway (a failed image push,
+# a tag that couldn't be signed), run the same command again from the same
+# commit and it carries on, skipping what's already done.
 set -e
 
 # Configuration
@@ -40,12 +44,19 @@ echo -e "${GREEN}Building Ingot v${VERSION}${NC}"
 # leading whitespace) specifically so it doesn't also match DefaultPHPVersion
 # = "..." a few lines down - a previous unanchored pattern here did exactly
 # that, silently overwriting the default PHP version with the release number.
-echo "Updating version..."
-sed -i.bak -E "s/^([[:space:]]*)Version = \".*\"/\1Version = \"${VERSION}\"/" ../internal/config/config.go
-rm ../internal/config/config.go.bak
+# A rerun after a failed release finds the version already set and the
+# bump already committed, so it skips the commit instead of stopping on
+# "nothing to commit".
+if grep -qE "^[[:space:]]*Version = \"${VERSION//./\\.}\"" ../internal/config/config.go; then
+    echo "Version is already ${VERSION}, so there's no bump to commit."
+else
+    echo "Updating version..."
+    sed -i.bak -E "s/^([[:space:]]*)Version = \".*\"/\1Version = \"${VERSION}\"/" ../internal/config/config.go
+    rm ../internal/config/config.go.bak
 
-git -C "$REPO_ROOT" add internal/config/config.go
-git -C "$REPO_ROOT" commit -m "Bump version to ${VERSION}"
+    git -C "$REPO_ROOT" add internal/config/config.go
+    git -C "$REPO_ROOT" commit -m "Bump version to ${VERSION}"
+fi
 
 # Build directory
 BUILD_DIR="./build"
@@ -111,8 +122,25 @@ echo ""
 echo -e "${YELLOW}Publishing to GitHub...${NC}"
 
 git -C "$REPO_ROOT" push origin HEAD
-git -C "$REPO_ROOT" tag "v${VERSION}"
+
+# An annotated tag with a message, so it also works with tag.gpgsign set:
+# a bare `git tag` then stops with "no tag message?". A tag left by an
+# earlier run is reused, but only if it's on this commit.
+if git -C "$REPO_ROOT" rev-parse -q --verify "refs/tags/v${VERSION}" >/dev/null; then
+    if [ "$(git -C "$REPO_ROOT" rev-parse "v${VERSION}^{commit}")" != "$(git -C "$REPO_ROOT" rev-parse HEAD)" ]; then
+        echo -e "${RED}Error: tag v${VERSION} already exists on another commit${NC}"
+        exit 1
+    fi
+    echo "Tag v${VERSION} already exists on this commit."
+else
+    git -C "$REPO_ROOT" tag -m "v${VERSION}" "v${VERSION}"
+fi
 git -C "$REPO_ROOT" push origin "v${VERSION}"
+
+if gh release view "v${VERSION}" --repo aliasproject/ingot >/dev/null 2>&1; then
+    echo -e "${YELLOW}Release v${VERSION} already exists, so it's left as it is.${NC}"
+    exit 0
+fi
 
 gh release create "v${VERSION}" \
     "$BUILD_DIR"/ingot-darwin-amd64 \

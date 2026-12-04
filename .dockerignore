@@ -1,0 +1,8 @@
+# Release images are built with the repo root as the context. Send the
+# builder only what Dockerfile.idle and Dockerfile.openssl copy, so nothing
+# else (a gitignored .env, say) leaves the machine.
+*
+!go.mod
+!cmd/ingot-idle
+!internal/idle
+!openssl/entrypoint.sh
