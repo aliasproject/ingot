@@ -148,9 +148,12 @@ func TestStartFailureAndTimeoutReturnAnErrorPage(t *testing.T) {
 	if rw.Code != http.StatusGatewayTimeout {
 		t.Fatalf("start failure: status = %d, want 504", rw.Code)
 	}
-	// A share's visitors see this page: the engine's error stays in the log.
-	if strings.Contains(rw.Body.String(), "port is already allocated") {
+	// A share's visitors see this page: the engine's error stays in the log,
+	// and the page points at that log rather than the empty project log.
+	if body := rw.Body.String(); strings.Contains(body, "port is already allocated") {
 		t.Error("the page shows the engine's error")
+	} else if !strings.Contains(body, `data-command="ingot logs idle"`) || strings.Contains(body, "cd path/to") {
+		t.Error("a failed start doesn't point at ingot logs idle, from any folder")
 	}
 
 	f = newFakeEngine(shop(false))
@@ -161,6 +164,9 @@ func TestStartFailureAndTimeoutReturnAnErrorPage(t *testing.T) {
 	w.ServeHTTP(rw, wakeRequest(http.MethodGet, "/", "shop"))
 	if rw.Code != http.StatusGatewayTimeout {
 		t.Fatalf("never ready: status = %d, want 504", rw.Code)
+	}
+	if body := rw.Body.String(); !strings.Contains(body, `data-command="ingot logs"`) || !strings.Contains(body, "cd path/to/shop") {
+		t.Error("a project that never listened doesn't point at its own logs")
 	}
 }
 

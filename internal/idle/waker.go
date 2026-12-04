@@ -79,8 +79,12 @@ func (w *Waker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		// Only ever start containers ingot created for this project. Running
 		// ingot start would act on the other project's container, so there's
 		// no command to offer.
+		owner := "belongs to another project"
+		if c.Project == "" {
+			owner = "wasn't created by Ingot"
+		}
 		w.page(rw, pageData{Status: http.StatusNotFound, Title: "No project here",
-			Detail: fmt.Sprintf("The container named for %s belongs to another project, so Ingot won't start it. ingot ls shows which projects Ingot knows.", project)})
+			Detail: fmt.Sprintf("The container named for %s %s, so Ingot won't start it. ingot ls shows which projects Ingot knows.", project, owner)})
 		return
 	}
 	if err != nil {
@@ -97,12 +101,16 @@ func (w *Waker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		if err := w.wakeOnce(c); err != nil {
 			w.Log.Printf("waking %s: %v", project, err)
 			// As above, the engine's error stays in the log.
-			why := "failed to start"
-			if errors.Is(err, errNotReady) {
-				why = errNotReady.Error()
+			if errors.Is(err, errNotReady) || errors.Is(err, context.DeadlineExceeded) {
+				// It started but never listened: the project's own log says why.
+				w.page(rw, pageData{Status: http.StatusGatewayTimeout, Title: "Project didn't start", Project: project, Command: "ingot logs",
+					Detail: fmt.Sprintf("%s %s. Check its logs from the project's folder:", project, errNotReady)})
+			} else {
+				// Docker refused to start it, so the container has no log of
+				// it: the reason is in this service's log, from any folder.
+				w.page(rw, pageData{Status: http.StatusGatewayTimeout, Title: "Project didn't start", Command: "ingot logs idle",
+					Detail: fmt.Sprintf("Docker couldn't start %s. The idle service's log says why:", project)})
 			}
-			w.page(rw, pageData{Status: http.StatusGatewayTimeout, Title: "Project didn't start", Project: project, Command: "ingot logs",
-				Detail: fmt.Sprintf("%s %s. Check its logs from the project's folder:", project, why)})
 			return
 		}
 	case !c.StartedWithin(recentStart, time.Now()):
@@ -226,8 +234,8 @@ var pageHTML string
 
 var pageTemplate = template.Must(template.New("page").Parse(pageHTML))
 
-// pageData fills in page.html. Command, when set, is shown with a cd into
-// the project's folder (Project) and a button that copies it.
+// pageData fills in page.html. Command, when set, is shown with a button
+// that copies it, after a cd into the project's folder when Project is set.
 type pageData struct {
 	Status  int
 	Title   string

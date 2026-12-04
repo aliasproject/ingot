@@ -269,7 +269,9 @@
 
             <div class="code">
                 <div class="commands" tabindex="0" role="region" aria-label="Commands">
+{{- if .Project}}
                     <div><span class="prompt" aria-hidden="true">$ </span>cd path/to/{{.Project}}</div>
+{{- end}}
                     <div><span class="prompt" aria-hidden="true">$ </span><span class="run">{{.Command}}</span></div>
                 </div>
                 <button type="button" class="copy" id="copy" data-command="{{.Command}}">
