@@ -295,8 +295,11 @@ func (m *Manager) WriteBaseConfig() error {
 // version and has a running proxy load them, without restarting any
 // service. They're copies in the ingot_vhosts volume, so replacing the
 // binary (`ingot update`) leaves the old ones live until something rewrites
-// them; the update runs this through the new binary. It reports false, and
-// writes nothing, when global services were never set up.
+// them; the update runs this through the new binary. A running ingot_idle
+// moves to this binary's image too (refreshIdle); if that fails, Refresh
+// warns and still succeeds, since the waker keeps running its old version.
+// It reports false, and writes nothing, when global services were never set
+// up.
 func (m *Manager) Refresh() (bool, error) {
 	proxy, err := m.docker.InspectContainer("ingot_proxy")
 	if errors.Is(err, docker.ErrContainerNotFound) {
@@ -314,6 +317,11 @@ func (m *Manager) Refresh() (bool, error) {
 		if err := m.ssl.ReloadCaddy(); err != nil {
 			return false, fmt.Errorf("failed to reload Caddy: %w", err)
 		}
+	}
+	if moved, err := m.refreshIdle(); err != nil {
+		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Couldn't move the idle waker to this version: %v. Run 'ingot global restart' to try again.\n", err)
+	} else if moved {
+		fmt.Println(utils.Colorize("[INFO]", utils.ColorBlue) + " Idle waker moved to " + config.IdleImage)
 	}
 	return true, nil
 }

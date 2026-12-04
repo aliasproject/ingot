@@ -1850,7 +1850,7 @@ COMMANDS:
     global start       Start global services (DNS, Caddy, Mail)
     global stop        Stop global services
     global restart     Restart global services
-    global refresh     Rewrite the proxy's config and pages (runs after update)
+    global refresh     Update the proxy's config and pages and the idle waker (runs after update)
     global status      Show services status
 
   Database:

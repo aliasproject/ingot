@@ -1,6 +1,7 @@
 package services
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/aliasproject/ingot/internal/config"
@@ -77,6 +78,36 @@ func (m *Manager) startIdle() error {
 		Environment: map[string]string{"INGOT_IDLE_TIMEOUT": timeout},
 		Labels:      map[string]string{idleTimeoutLabel: timeout},
 	})
+}
+
+// idleNeedsNewImage reports whether ingot_idle should move to image. Only a
+// running waker is moved: a stopped one belongs to paused global services
+// (or was stopped by hand), and the next `global start` runs startIdle
+// anyway.
+func idleNeedsNewImage(info *docker.ContainerInfo, image string) bool {
+	return info != nil && info.State == "running" && info.Image != image
+}
+
+// refreshIdle moves a running ingot_idle to this CLI's image, so the waker
+// doesn't stay at the old version after `ingot update` (which runs `global
+// refresh` through the new binary) until the next `global start`. It reports
+// whether it replaced the container. startIdle keeps the waker's timeout and,
+// if the new image can't be pulled, leaves the old waker running.
+func (m *Manager) refreshIdle() (bool, error) {
+	info, err := m.docker.InspectContainer(IdleContainer)
+	if errors.Is(err, docker.ErrContainerNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("failed to check %s: %w", IdleContainer, err)
+	}
+	if !idleNeedsNewImage(info, config.IdleImage) {
+		return false, nil
+	}
+	if err := m.startIdle(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // StopIdle stops ingot_idle if it's running and returns its name, so a pause
