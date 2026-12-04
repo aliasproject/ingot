@@ -66,7 +66,7 @@ func (m *Manager) startIdle() error {
 		}
 	}
 
-	return m.docker.RunContainer(&docker.ContainerConfig{
+	err = m.docker.RunContainer(&docker.ContainerConfig{
 		Name:     IdleContainer,
 		Image:    config.IdleImage,
 		Detached: true,
@@ -78,6 +78,12 @@ func (m *Manager) startIdle() error {
 		Environment: map[string]string{"INGOT_IDLE_TIMEOUT": timeout},
 		Labels:      map[string]string{idleTimeoutLabel: timeout},
 	})
+	if err != nil {
+		// The old container is gone by now, so say plainly that no waker
+		// runs: sleeping projects show Caddy's empty 502 until one does.
+		return fmt.Errorf("no idle waker is running, because %s wouldn't start: %w", config.IdleImage, err)
+	}
+	return nil
 }
 
 // idleNeedsNewImage reports whether ingot_idle should move to image. Only a
@@ -91,7 +97,8 @@ func idleNeedsNewImage(info *docker.ContainerInfo, image string) bool {
 // refreshIdle moves a running ingot_idle to this CLI's image, so the waker
 // doesn't stay at the old version after `ingot update` (which runs `global
 // refresh` through the new binary) until the next `global start`. It reports
-// whether it replaced the container. startIdle keeps the waker's timeout and,
+// whether it replaced the container. startIdle keeps the waker's timeout
+// (unless INGOT_IDLE_TIMEOUT is set in this shell, as on `global start`) and,
 // if the new image can't be pulled, leaves the old waker running.
 func (m *Manager) refreshIdle() (bool, error) {
 	info, err := m.docker.InspectContainer(IdleContainer)

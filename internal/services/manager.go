@@ -319,7 +319,7 @@ func (m *Manager) Refresh() (bool, error) {
 		}
 	}
 	if moved, err := m.refreshIdle(); err != nil {
-		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Couldn't move the idle waker to this version: %v. Run 'ingot global restart' to try again.\n", err)
+		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Couldn't move the idle waker to this version: %v. Run 'ingot global refresh' to try again.\n", err)
 	} else if moved {
 		fmt.Println(utils.Colorize("[INFO]", utils.ColorBlue) + " Idle waker moved to " + config.IdleImage)
 	}

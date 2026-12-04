@@ -61,9 +61,10 @@ request arriving mid-pause can't start one again.
 
 `ingot_idle` runs the image that matches the CLI's version. `ingot update`
 moves a running waker to the new version's image (through `ingot global
-refresh`), keeping its timeout. If that image can't be pulled, the old waker
-keeps running, and `ingot global restart` tries again. A stopped waker moves
-at the next `ingot global start`.
+refresh`). It keeps its timeout unless `INGOT_IDLE_TIMEOUT` is set in that
+shell, as with `ingot global start`. If the new image can't be pulled, the
+old waker keeps running, and `ingot global refresh` tries again. A stopped
+waker moves at the next `ingot global start`.
 
 `ingot exec`, `ingot shell` and `ingot share` start a sleeping project
 themselves. `ingot list` and `ingot status` show such a project as
