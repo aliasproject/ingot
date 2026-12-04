@@ -297,8 +297,10 @@
                 var host = (location.hostname || "").replace(/\.$/, "") || "this address";
                 // A project's address is its folder name plus .test
                 // (ssl.Manager), so the folder is the host minus .test.
-                // Vhosts don't cover subdomains, so for api.shop.test
-                // there's no folder to name. Browsers lowercase the host,
+                // A host with more than one label before .test is either a
+                // subdomain, which no vhost covers, or a folder with a dot
+                // in its name (my.site). The page can't tell which, so it
+                // names no folder for either. Browsers lowercase the host,
                 // so the folder's case may differ: the page says so. A
                 // non-ASCII name arrives as punycode (xn--...), which no
                 // folder is called, so it isn't named either.
