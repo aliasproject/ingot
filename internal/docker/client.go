@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -318,6 +319,14 @@ func (c *Client) InspectContainer(name string) (*ContainerInfo, error) {
 				IPAddress string `json:"IPAddress"`
 			} `json:"Networks"`
 		} `json:"NetworkSettings"`
+		// The published ports as configured, which a stopped container
+		// keeps (NetworkSettings.Ports is empty until it runs).
+		HostConfig struct {
+			PortBindings map[string][]struct {
+				HostIP   string `json:"HostIp"`
+				HostPort string `json:"HostPort"`
+			} `json:"PortBindings"`
+		} `json:"HostConfig"`
 		Created time.Time `json:"Created"`
 	}
 
@@ -352,6 +361,25 @@ func (c *Client) InspectContainer(name string) (*ContainerInfo, error) {
 	for name := range container.NetworkSettings.Networks {
 		info.Networks = append(info.Networks, name)
 	}
+
+	// "3306/tcp" -> container port 3306, protocol tcp. Sorted, because
+	// map order would otherwise reorder them between runs.
+	for spec, bindings := range container.HostConfig.PortBindings {
+		containerPort, protocol, _ := strings.Cut(spec, "/")
+		for _, b := range bindings {
+			info.Ports = append(info.Ports, PortMapping{
+				ContainerPort: containerPort,
+				HostPort:      b.HostPort,
+				Protocol:      protocol,
+			})
+		}
+	}
+	sort.Slice(info.Ports, func(i, j int) bool {
+		if info.Ports[i].ContainerPort != info.Ports[j].ContainerPort {
+			return info.Ports[i].ContainerPort < info.Ports[j].ContainerPort
+		}
+		return info.Ports[i].HostPort < info.Ports[j].HostPort
+	})
 
 	return info, nil
 }
@@ -550,6 +578,26 @@ func (c *Client) CreateVolume(name string) error {
 	}
 
 	return c.Run("volume", "create", name)
+}
+
+// ListVolumes returns the names of the volumes matching a `docker volume ls`
+// filter (e.g. "name=ingot_"), or every volume when filter is empty.
+func (c *Client) ListVolumes(filter string) ([]string, error) {
+	args := []string{"volume", "ls", "--format", "{{.Name}}"}
+	if filter != "" {
+		args = append(args, "--filter", filter)
+	}
+
+	output, err := c.RunWithOutput(args...)
+	if err != nil {
+		return nil, err
+	}
+
+	if output == "" {
+		return []string{}, nil
+	}
+
+	return strings.Split(output, "\n"), nil
 }
 
 // RemoveVolume removes a Docker volume
