@@ -20,6 +20,11 @@ type Manager struct {
 	config *config.Config
 	ssl    *ssl.Manager
 	mu     sync.RWMutex
+
+	// dbMu guards dbLoaded: loadDatabases reads the databases from Docker
+	// once per command.
+	dbMu     sync.Mutex
+	dbLoaded bool
 }
 
 // NewManager creates a new services manager. The SSL manager is needed
@@ -236,6 +241,10 @@ func (m *Manager) Start() error {
 		return err
 	}
 
+	// The compose config must name every database, or compose leaves a
+	// database container out of date (and a removed one gone).
+	m.loadDatabases()
+
 	// Generate compose configuration
 	composeContent := m.generateComposeConfig(hostIP)
 
@@ -328,13 +337,10 @@ func (m *Manager) Refresh() (bool, error) {
 }
 
 // Stop stops every global-service container (core services and any database)
-// without removing them. Containers are the only place a database's
-// existence is recorded (config.Config.Databases is in-memory only and empty
-// on every fresh CLI invocation - see config.go), so a `compose down` that
-// actually removed orphans would silently lose every database on the next
-// Start. A plain `compose down` with an empty services list is a no-op on
-// modern Compose, which is what this used to do; stopping by name is what
-// "stop" means and keeps the database containers around for the next Start.
+// without removing them. A database's container is where its settings are
+// recorded (its ingot.database.* labels; see loadDatabases), so stopping by
+// name, rather than a `compose down` that removes containers, keeps them for
+// the next Start.
 func (m *Manager) Stop() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -344,10 +350,10 @@ func (m *Manager) Stop() error {
 }
 
 // Restart stops all global services and brings them back up through the
-// compose-based Start, which recreates any core container whose definition
-// changed (new image, new mounts) and starts the rest as-is. Database
-// containers aren't in the fresh compose config (see Stop), so they're
-// started back up by name afterwards.
+// compose-based Start, which recreates any container whose definition
+// changed (new image, new mounts, new labels) and starts the rest as-is.
+// Anything else that was running and compose didn't start (a container
+// Ingot no longer configures, say) is started back up by name afterwards.
 func (m *Manager) Restart() error {
 	m.mu.Lock()
 	stopped, err := m.Pause()
@@ -419,8 +425,9 @@ func (m *Manager) Status() ([]*Service, error) {
 	}
 
 	// Check database services
+	m.loadDatabases()
 	databases := m.config.GetDatabases()
-	for name := range databases {
+	for _, name := range sortedDatabaseNames(databases) {
 		displayName := name
 		dbContainer := "ingot_" + name
 		service := &Service{
@@ -661,8 +668,17 @@ services:
       - internal
 `, hostIP)
 
-	// Add databases
-	for name, dbConfig := range databases {
+	// Add databases. The labels are the only record of a database's
+	// settings between commands (loadDatabases reads them back).
+	for _, name := range sortedDatabaseNames(databases) {
+		dbConfig := databases[name]
+		labels := fmt.Sprintf(`    labels:
+      %s: %s
+      %s: %s
+      %s: "%s"
+      %s: "%s"
+`, labelServiceType, serviceTypeDatabase, labelDatabaseType, dbConfig.Type,
+			labelDatabaseVersion, dbConfig.Version, labelDatabasePort, dbConfig.Port)
 		if dbConfig.Type == "mysql" {
 			compose += fmt.Sprintf(`
   %s:
@@ -679,7 +695,7 @@ services:
       - internal
     volumes:
       - %s-%s:/var/lib/mysql
-`, name, name, dbConfig.Version, dbConfig.Port, name, dbConfig.Version)
+%s`, name, name, dbConfig.Version, dbConfig.Port, name, dbConfig.Version, labels)
 		} else if dbConfig.Type == "postgresql" {
 			compose += fmt.Sprintf(`
   %s:
@@ -697,7 +713,7 @@ services:
       - internal
     volumes:
       - %s-%s:/var/lib/postgresql/data
-`, name, name, dbConfig.Version, dbConfig.Port, name, dbConfig.Version)
+%s`, name, name, dbConfig.Version, dbConfig.Port, name, dbConfig.Version, labels)
 		}
 	}
 
@@ -710,7 +726,8 @@ volumes:
     name: ingot_vhosts`
 
 	// Add volumes for each database
-	for name, dbConfig := range databases {
+	for _, name := range sortedDatabaseNames(databases) {
+		dbConfig := databases[name]
 		compose += fmt.Sprintf(`
   %s-%s:
     name: ingot_%s-%s`, name, dbConfig.Version, name, dbConfig.Version)
@@ -729,6 +746,7 @@ networks:
 
 // AddDatabase adds a database service
 func (m *Manager) AddDatabase(name, dbType, version string) error {
+	m.loadDatabases()
 	m.mu.Lock()
 
 	// Validate database type
@@ -754,10 +772,15 @@ func (m *Manager) AddDatabase(name, dbType, version string) error {
 	}
 
 	// Create volume
-	volumeName := fmt.Sprintf("ingot_%s-%s", name, version)
+	volumeName := databaseVolumeName(name, version)
 	if err := m.docker.CreateVolume(volumeName); err != nil {
 		m.mu.Unlock()
 		return fmt.Errorf("failed to create volume: %w", err)
+	}
+	// Data kept by an earlier `ingot database remove` is used again.
+	if err := m.docker.RemoveFileFromVolume(volumeName, removedMarker); err != nil {
+		m.mu.Unlock()
+		return fmt.Errorf("failed to clear the removed mark on %s: %w", volumeName, err)
 	}
 
 	// Display name for output
@@ -802,44 +825,49 @@ func (m *Manager) findAvailablePort(dbType string, databases map[string]config.D
 	return fmt.Sprintf("%d", basePort+100)
 }
 
-// RemoveDatabase removes a database service
-func (m *Manager) RemoveDatabase(name string) error {
+// RemoveDatabase removes a database's container and keeps its data: the
+// volume stays, marked so the next Start doesn't bring the database back
+// (loadDatabases). `ingot database add` with the same version uses the data
+// again. It returns the volume that holds the data.
+func (m *Manager) RemoveDatabase(name string) (string, error) {
+	m.loadDatabases()
 	m.mu.Lock()
+	defer m.mu.Unlock()
 
 	databases := m.config.GetDatabases()
 	dbConfig, exists := databases[name]
 	if !exists {
-		m.mu.Unlock()
-		return fmt.Errorf("database '%s' not found", name)
+		return "", fmt.Errorf("database '%s' not found", name)
+	}
+	volume := databaseVolumeName(name, dbConfig.Version)
+
+	// Mark first: if removing the container then fails, the next start
+	// still leaves the database alone rather than half-removing it.
+	if err := m.docker.WriteFileToVolume(volume, removedMarker, []byte("Removed by ingot database remove. ingot database add uses this data again.\n")); err != nil {
+		return "", fmt.Errorf("failed to mark %s as removed: %w", volume, err)
 	}
 
-	// Clear configuration
+	container := "ingot_" + name
+	if m.docker.ContainerExists(container) {
+		if err := m.docker.RemoveContainer(container, true); err != nil {
+			return "", fmt.Errorf("failed to remove %s: %w", container, err)
+		}
+	}
+
 	if err := m.config.RemoveDatabase(name); err != nil {
-		m.mu.Unlock()
-		return fmt.Errorf("failed to update config: %w", err)
+		return "", fmt.Errorf("failed to update config: %w", err)
 	}
-
-	// Display name for output
-	displayName := "MySQL"
-	if dbConfig.Type == "postgresql" {
-		displayName = "PostgreSQL"
-	}
-
-	fmt.Printf("Removing %s '%s'...\n", displayName, name)
-
-	// Release mutex before calling Restart to avoid deadlock
-	m.mu.Unlock()
-
-	// Restart services to remove the database from compose group
-	return m.Restart()
+	return volume, nil
 }
 
 // GetDatabases returns list of database services
 func (m *Manager) GetDatabases() ([]*Service, error) {
+	m.loadDatabases()
 	services := make([]*Service, 0)
 	databases := m.config.GetDatabases()
 
-	for name, dbConfig := range databases {
+	for _, name := range sortedDatabaseNames(databases) {
+		dbConfig := databases[name]
 		container := "ingot_" + name
 
 		service := &Service{

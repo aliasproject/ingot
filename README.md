@@ -184,7 +184,13 @@ ingot database list
 ```
 
 MySQL databases get an empty root password. PostgreSQL databases get user
-`ingot`, password `ingot`, database `ingot`.
+`ingot`, password `ingot`, database `ingot`. Both listen on localhost only.
+
+A database's data lives in a Docker volume named `ingot_<type>-<version>`
+(for example `ingot_mysql-8.0`). If its container is removed,
+`ingot global start` creates it again from that volume. `ingot database
+remove` removes the container but keeps the volume: `ingot database add`
+with the same version uses the data again, and `docker volume rm` deletes it.
 
 ### SSL
 

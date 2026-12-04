@@ -1614,18 +1614,19 @@ func (h *Handler) handleDatabaseRemove() error {
 	// Extract the name from the selection
 	selectedName := strings.Split(selected, " (")[0]
 
-	if !utils.PromptYesNo(fmt.Sprintf("Remove database '%s'?", selectedName)) {
+	if !utils.PromptYesNo(fmt.Sprintf("Remove database '%s'? Its data is kept.", selectedName)) {
 		fmt.Println("Remove cancelled")
 		return nil
 	}
 
 	fmt.Printf(utils.Colorize("[REMOVING]", utils.ColorYellow)+" Removing '%s'...\n", selectedName)
 
-	if err := h.services.RemoveDatabase(selectedName); err != nil {
+	volume, err := h.services.RemoveDatabase(selectedName)
+	if err != nil {
 		return fmt.Errorf("failed to remove database: %w", err)
 	}
 
-	fmt.Printf(utils.Colorize("[SUCCESS]", utils.ColorGreen)+" Database '%s' removed\n", selectedName)
+	fmt.Printf(utils.Colorize("[SUCCESS]", utils.ColorGreen)+" Database '%s' removed. Its data is kept in the Docker volume %s: 'ingot database add' with the same version uses it again, and 'docker volume rm %s' deletes it.\n", selectedName, volume, volume)
 	return nil
 }
 

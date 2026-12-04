@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -270,16 +271,19 @@ type ContainerInfo struct {
 	// actual resolved image ID this container is running, which is what
 	// changes when the tag moves; compare that against a freshly pulled
 	// image's ID (GetImageID) to tell if a running container is stale.
-	Image      string            `json:"image"`
-	ImageID    string            `json:"image_id"`
-	Status     string            `json:"status"`
-	State      string            `json:"state"`
-	Labels     map[string]string `json:"labels"`
-	Ports      []PortMapping     `json:"ports"`
-	Networks   []string          `json:"networks"`
-	CreatedAt  time.Time         `json:"created_at"`
-	StartedAt  time.Time         `json:"started_at"`
-	FinishedAt time.Time         `json:"finished_at,omitempty"`
+	Image   string            `json:"image"`
+	ImageID string            `json:"image_id"`
+	Status  string            `json:"status"`
+	State   string            `json:"state"`
+	Labels  map[string]string `json:"labels"`
+	Ports   []PortMapping     `json:"ports"`
+	// Volumes holds the names of the named volumes mounted in the
+	// container (bind mounts aren't listed).
+	Volumes    []string  `json:"volumes,omitempty"`
+	Networks   []string  `json:"networks"`
+	CreatedAt  time.Time `json:"created_at"`
+	StartedAt  time.Time `json:"started_at"`
+	FinishedAt time.Time `json:"finished_at,omitempty"`
 }
 
 // PortMapping represents a container port mapping
@@ -318,6 +322,18 @@ func (c *Client) InspectContainer(name string) (*ContainerInfo, error) {
 				IPAddress string `json:"IPAddress"`
 			} `json:"Networks"`
 		} `json:"NetworkSettings"`
+		// The published ports as configured, which a stopped container
+		// keeps (NetworkSettings.Ports is empty until it runs).
+		HostConfig struct {
+			PortBindings map[string][]struct {
+				HostIP   string `json:"HostIp"`
+				HostPort string `json:"HostPort"`
+			} `json:"PortBindings"`
+		} `json:"HostConfig"`
+		Mounts []struct {
+			Type string `json:"Type"`
+			Name string `json:"Name"`
+		} `json:"Mounts"`
 		Created time.Time `json:"Created"`
 	}
 
@@ -351,6 +367,31 @@ func (c *Client) InspectContainer(name string) (*ContainerInfo, error) {
 	// Extract networks
 	for name := range container.NetworkSettings.Networks {
 		info.Networks = append(info.Networks, name)
+	}
+
+	// "3306/tcp" -> container port 3306, protocol tcp. Sorted, because
+	// map order would otherwise reorder them between runs.
+	for spec, bindings := range container.HostConfig.PortBindings {
+		containerPort, protocol, _ := strings.Cut(spec, "/")
+		for _, b := range bindings {
+			info.Ports = append(info.Ports, PortMapping{
+				ContainerPort: containerPort,
+				HostPort:      b.HostPort,
+				Protocol:      protocol,
+			})
+		}
+	}
+	sort.Slice(info.Ports, func(i, j int) bool {
+		if info.Ports[i].ContainerPort != info.Ports[j].ContainerPort {
+			return info.Ports[i].ContainerPort < info.Ports[j].ContainerPort
+		}
+		return info.Ports[i].HostPort < info.Ports[j].HostPort
+	})
+
+	for _, m := range container.Mounts {
+		if m.Type == "volume" && m.Name != "" {
+			info.Volumes = append(info.Volumes, m.Name)
+		}
 	}
 
 	return info, nil
@@ -550,6 +591,26 @@ func (c *Client) CreateVolume(name string) error {
 	}
 
 	return c.Run("volume", "create", name)
+}
+
+// ListVolumes returns the names of the volumes matching a `docker volume ls`
+// filter (e.g. "name=ingot_"), or every volume when filter is empty.
+func (c *Client) ListVolumes(filter string) ([]string, error) {
+	args := []string{"volume", "ls", "--format", "{{.Name}}"}
+	if filter != "" {
+		args = append(args, "--filter", filter)
+	}
+
+	output, err := c.RunWithOutput(args...)
+	if err != nil {
+		return nil, err
+	}
+
+	if output == "" {
+		return []string{}, nil
+	}
+
+	return strings.Split(output, "\n"), nil
 }
 
 // RemoveVolume removes a Docker volume

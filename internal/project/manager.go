@@ -1342,7 +1342,8 @@ func GetAvailablePHPVersions() []string {
 	return []string{"8.5", "8.4", "8.3", "8.2", "8.1", "8.0", "7.4"}
 }
 
-// getRunningDatabases returns a list of currently running database services
+// getRunningDatabases returns the names of the running database services,
+// from the ingot.service.type label services.generateComposeConfig sets.
 func (m *Manager) getRunningDatabases() ([]string, error) {
 	containers, err := m.docker.ListContainers("label=ingot.service.type=database")
 	if err != nil {
@@ -1351,12 +1352,13 @@ func (m *Manager) getRunningDatabases() ([]string, error) {
 
 	var databases []string
 	for _, container := range containers {
-		// Extract database name from container name (ingot_mysql -> mysql)
-		if strings.HasPrefix(container, "ingot_") && !strings.Contains(container, "_caddy") {
-			dbName := strings.TrimPrefix(container, "ingot_")
-			databases = append(databases, dbName)
+		// ingot_mysql -> mysql
+		if !strings.HasPrefix(container, "ingot_") || !m.docker.IsContainerRunning(container) {
+			continue
 		}
+		databases = append(databases, strings.TrimPrefix(container, "ingot_"))
 	}
+	sort.Strings(databases)
 
 	return databases, nil
 }
