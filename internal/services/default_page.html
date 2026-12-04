@@ -299,8 +299,10 @@
                 // (ssl.Manager), so the folder is the host minus .test.
                 // Vhosts don't cover subdomains, so for api.shop.test
                 // there's no folder to name. Browsers lowercase the host,
-                // so the folder's case may differ: the page says so.
-                var isProject = /^[^.]+\.test$/i.test(host);
+                // so the folder's case may differ: the page says so. A
+                // non-ASCII name arrives as punycode (xn--...), which no
+                // folder is called, so it isn't named either.
+                var isProject = /^[^.]+\.test$/i.test(host) && !/^xn--/i.test(host);
                 var folder = isProject ? host.slice(0, -5) : "your-project";
 
                 document.title = "No project at " + host;
