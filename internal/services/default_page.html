@@ -267,7 +267,8 @@
                 <p class="lede">
                     Ingot is running, but nothing is served at this address yet.
                     Start the project from its folder<span id="folder-note" hidden>,
-                    <code class="folder">your-project</code></span>:
+                    <code class="folder">your-project</code> (its letter case may
+                    differ)</span>:
                 </p>
             </div>
 
@@ -296,8 +297,11 @@
                 var host = (location.hostname || "").replace(/\.$/, "") || "this address";
                 // A project's address is its folder name plus .test
                 // (ssl.Manager), so the folder is the host minus .test.
-                var isTest = /\.test$/i.test(host);
-                var folder = isTest ? host.slice(0, -5) : "your-project";
+                // Vhosts don't cover subdomains, so for api.shop.test
+                // there's no folder to name. Browsers lowercase the host,
+                // so the folder's case may differ: the page says so.
+                var isProject = /^[^.]+\.test$/i.test(host);
+                var folder = isProject ? host.slice(0, -5) : "your-project";
 
                 document.title = "No project at " + host;
                 document.querySelectorAll(".host").forEach(function (el) {
@@ -307,9 +311,9 @@
                     el.textContent = folder;
                 });
                 // Name the folder only for a project address: not for an
-                // IP, say, and not without this script, when the page
-                // can't know it.
-                if (isTest) {
+                // IP or a subdomain, say, and not without this script,
+                // when the page can't know it.
+                if (isProject) {
                     document.getElementById("folder-note").hidden = false;
                 }
 
