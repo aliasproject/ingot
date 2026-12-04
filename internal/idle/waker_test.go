@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -147,6 +148,10 @@ func TestStartFailureAndTimeoutReturnAnErrorPage(t *testing.T) {
 	if rw.Code != http.StatusGatewayTimeout {
 		t.Fatalf("start failure: status = %d, want 504", rw.Code)
 	}
+	// A share's visitors see this page: the engine's error stays in the log.
+	if strings.Contains(rw.Body.String(), "port is already allocated") {
+		t.Error("the page shows the engine's error")
+	}
 
 	f = newFakeEngine(shop(false))
 	w := newWaker(f)
@@ -260,7 +265,7 @@ func TestWakeDuringAStopStartsItOnceTheStopFinishes(t *testing.T) {
 
 func TestPageShowsTheCommandAndEscapesValues(t *testing.T) {
 	rw := httptest.NewRecorder()
-	page(rw, pageData{Status: http.StatusNotFound, Title: "No project here", Project: "a<b", Command: "ingot start",
+	newWaker(newFakeEngine()).page(rw, pageData{Status: http.StatusNotFound, Title: "No project here", Project: "a<b", Command: "ingot start",
 		Detail: "There's no container for a<b."})
 	body := rw.Body.String()
 	if rw.Code != http.StatusNotFound || rw.Header().Get("Content-Type") != "text/html; charset=utf-8" {
@@ -277,8 +282,30 @@ func TestPageShowsTheCommandAndEscapesValues(t *testing.T) {
 
 	// Without a command there's no code block or copy button.
 	rw = httptest.NewRecorder()
-	page(rw, pageData{Status: http.StatusBadRequest, Title: "Unknown project", Detail: "This request didn't name a project."})
+	newWaker(newFakeEngine()).page(rw, pageData{Status: http.StatusBadRequest, Title: "Unknown project", Detail: "This request didn't name a project."})
 	if strings.Contains(rw.Body.String(), `id="copy"`) {
 		t.Error("page without a command shows a copy button")
+	}
+}
+
+// The waker's page copies the proxy's "No project here" page's styles, and
+// the two ship separately (the ingot-idle image and the vhosts volume), so
+// this keeps them from drifting apart.
+func TestPageStylesMatchTheProxys404Page(t *testing.T) {
+	style := func(path string) string {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := string(b)
+		start, end := strings.Index(s, "<style>"), strings.Index(s, "</style>")
+		if start < 0 || end < start {
+			t.Fatalf("%s has no <style> block", path)
+		}
+		// The waker's status badge shows any code, so it's named for that.
+		return strings.ReplaceAll(s[start:end], ".code-404 {", ".status {")
+	}
+	if style("page.html") != style("../services/default_page.html") {
+		t.Error("page.html's styles differ from internal/services/default_page.html's; keep the two in step")
 	}
 }

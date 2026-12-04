@@ -1,6 +1,7 @@
 package idle
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"errors"
@@ -62,22 +63,32 @@ func (w *Waker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 
 	project := r.Header.Get(ProjectHeader)
 	if !validProject.MatchString(project) {
-		page(rw, pageData{Status: http.StatusBadRequest, Title: "Unknown project",
+		w.page(rw, pageData{Status: http.StatusBadRequest, Title: "Unknown project",
 			Detail: "This request didn't name a project."})
 		return
 	}
 
 	ctx := r.Context()
 	c, err := w.Engine.Inspect(ctx, "ingot_php_"+project)
-	if errors.Is(err, ErrNotFound) || (err == nil && c.Project != project) {
-		// Only ever start containers ingot created for this project.
-		page(rw, pageData{Status: http.StatusNotFound, Title: "No project here", Project: project, Command: "ingot start",
+	if errors.Is(err, ErrNotFound) {
+		w.page(rw, pageData{Status: http.StatusNotFound, Title: "No project here", Project: project, Command: "ingot start",
 			Detail: fmt.Sprintf("There's no container for %s. Start it from the project's folder:", project)})
 		return
 	}
+	if err == nil && c.Project != project {
+		// Only ever start containers ingot created for this project. Running
+		// ingot start would act on the other project's container, so there's
+		// no command to offer.
+		w.page(rw, pageData{Status: http.StatusNotFound, Title: "No project here",
+			Detail: fmt.Sprintf("The container named for %s belongs to another project, so Ingot won't start it. ingot ls shows which projects Ingot knows.", project)})
+		return
+	}
 	if err != nil {
+		// Engine errors carry API paths and container IDs, and a share's
+		// visitors see this page: the details go to the log only.
 		w.Log.Printf("inspecting %s: %v", project, err)
-		page(rw, pageData{Status: http.StatusBadGateway, Title: "Couldn't check the project", Detail: err.Error()})
+		w.page(rw, pageData{Status: http.StatusBadGateway, Title: "Couldn't check the project",
+			Detail: "Ingot couldn't ask Docker about this project."})
 		return
 	}
 
@@ -85,15 +96,20 @@ func (w *Waker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	case w.inProgress(c.ID) != nil || !c.Running || !w.ready(ctx, c):
 		if err := w.wakeOnce(c); err != nil {
 			w.Log.Printf("waking %s: %v", project, err)
-			page(rw, pageData{Status: http.StatusGatewayTimeout, Title: "Project didn't start", Project: project, Command: "ingot logs",
-				Detail: fmt.Sprintf("%s: %v. Check its logs from the project's folder:", project, err)})
+			// As above, the engine's error stays in the log.
+			why := "failed to start"
+			if errors.Is(err, errNotReady) {
+				why = errNotReady.Error()
+			}
+			w.page(rw, pageData{Status: http.StatusGatewayTimeout, Title: "Project didn't start", Project: project, Command: "ingot logs",
+				Detail: fmt.Sprintf("%s %s. Check its logs from the project's folder:", project, why)})
 			return
 		}
 	case !c.StartedWithin(recentStart, time.Now()):
 		// Caddy failed to reach a container that has been up and listening
 		// for a while, so starting it again won't help - and redirecting
 		// would loop.
-		page(rw, pageData{Status: http.StatusBadGateway, Title: "Project isn't responding", Project: project, Command: "ingot logs",
+		w.page(rw, pageData{Status: http.StatusBadGateway, Title: "Project isn't responding", Project: project, Command: "ingot logs",
 			Detail: fmt.Sprintf("%s is running but the request to it failed. Check its logs from the project's folder:", project)})
 		return
 	}
@@ -220,12 +236,19 @@ type pageData struct {
 	Command string
 }
 
-func page(rw http.ResponseWriter, d pageData) {
+func (w *Waker) page(rw http.ResponseWriter, d pageData) {
+	// Rendered in full first, so a template error never sends half a page.
+	var buf bytes.Buffer
+	if err := pageTemplate.Execute(&buf, d); err != nil {
+		w.Log.Printf("rendering the %d page: %v", d.Status, err)
+		rw.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		rw.Header().Set("Cache-Control", "no-store")
+		rw.WriteHeader(d.Status)
+		fmt.Fprintf(rw, "%s\n\n%s\n", d.Title, d.Detail)
+		return
+	}
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	rw.Header().Set("Cache-Control", "no-store")
 	rw.WriteHeader(d.Status)
-	if err := pageTemplate.Execute(rw, d); err != nil {
-		// The status is already sent; the page is cut short, nothing more.
-		fmt.Fprintf(rw, "\n<!-- %s -->", template.HTMLEscapeString(err.Error()))
-	}
+	rw.Write(buf.Bytes())
 }
