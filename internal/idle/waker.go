@@ -115,12 +115,12 @@ func (w *Waker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 				// Docker refused to start it, or didn't answer in time, so the
 				// container may have no log of it: the reason is in this
 				// service's log, from any folder.
-				what := "Docker couldn't start %s."
+				detail := fmt.Sprintf("Docker couldn't start %s. The idle service's log says why:", project)
 				if errors.Is(err, context.DeadlineExceeded) {
-					what = "Docker didn't start %s in time. Reload in a moment, or if it still fails,"
+					detail = fmt.Sprintf("Docker didn't start %s in time. Reload in a moment, or if it still fails, the idle service's log says why:", project)
 				}
 				w.page(rw, pageData{Status: http.StatusGatewayTimeout, Title: "Project didn't start", Command: "ingot logs idle",
-					Detail: fmt.Sprintf(what+" The idle service's log says why:", project)})
+					Detail: detail})
 			}
 			return
 		}
