@@ -3,8 +3,10 @@ package idle
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -87,6 +89,9 @@ func TestOnlyStartsContainersOfTheNamedProject(t *testing.T) {
 		if rw.Code != http.StatusNotFound || f.starts != 0 {
 			t.Errorf("%s: status=%d starts=%d, want 404 and no start", name, rw.Code, f.starts)
 		}
+		if name == "label mismatch" && strings.Contains(rw.Body.String(), `data-command="ingot start"`) {
+			t.Error("label mismatch: offers ingot start, which would act on the other project's container")
+		}
 	}
 }
 
@@ -147,6 +152,13 @@ func TestStartFailureAndTimeoutReturnAnErrorPage(t *testing.T) {
 	if rw.Code != http.StatusGatewayTimeout {
 		t.Fatalf("start failure: status = %d, want 504", rw.Code)
 	}
+	// A share's visitors see this page: the engine's error stays in the log,
+	// and the page points at that log rather than the empty project log.
+	if body := rw.Body.String(); strings.Contains(body, "port is already allocated") {
+		t.Error("the page shows the engine's error")
+	} else if !strings.Contains(body, `data-command="ingot logs idle"`) || strings.Contains(body, "cd path/to") {
+		t.Error("a failed start doesn't point at ingot logs idle, from any folder")
+	}
 
 	f = newFakeEngine(shop(false))
 	w := newWaker(f)
@@ -156,6 +168,9 @@ func TestStartFailureAndTimeoutReturnAnErrorPage(t *testing.T) {
 	w.ServeHTTP(rw, wakeRequest(http.MethodGet, "/", "shop"))
 	if rw.Code != http.StatusGatewayTimeout {
 		t.Fatalf("never ready: status = %d, want 504", rw.Code)
+	}
+	if body := rw.Body.String(); !strings.Contains(body, `data-command="ingot logs"`) || !strings.Contains(body, "cd path/to/shop") {
+		t.Error("a project that never listened doesn't point at its own logs")
 	}
 }
 
@@ -255,5 +270,79 @@ func TestWakeDuringAStopStartsItOnceTheStopFinishes(t *testing.T) {
 	}
 	if f.starts < 2 {
 		t.Fatalf("starts = %d, want a second start after the stop finished", f.starts)
+	}
+}
+
+func TestPageShowsTheCommandAndEscapesValues(t *testing.T) {
+	rw := httptest.NewRecorder()
+	newWaker(newFakeEngine()).page(rw, pageData{Status: http.StatusNotFound, Title: "No project here", Project: "a<b", Command: "ingot start",
+		Detail: "There's no container for a<b."})
+	body := rw.Body.String()
+	if rw.Code != http.StatusNotFound || rw.Header().Get("Content-Type") != "text/html; charset=utf-8" {
+		t.Fatalf("got %d %q", rw.Code, rw.Header().Get("Content-Type"))
+	}
+	for _, want := range []string{"<title>No project here</title>", "404</span>", "cd path/to/a&lt;b", `data-command="ingot start"`, "Copy ingot start"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page is missing %q", want)
+		}
+	}
+	if strings.Contains(body, "a<b") {
+		t.Error("project name isn't escaped")
+	}
+
+	// Without a command there's no code block or copy button.
+	rw = httptest.NewRecorder()
+	newWaker(newFakeEngine()).page(rw, pageData{Status: http.StatusBadRequest, Title: "Unknown project", Detail: "This request didn't name a project."})
+	if strings.Contains(rw.Body.String(), `id="copy"`) {
+		t.Error("page without a command shows a copy button")
+	}
+}
+
+// The waker's page copies the proxy's "No project here" page's styles, and
+// the two ship separately (the ingot-idle image and the vhosts volume), so
+// this keeps them from drifting apart.
+func TestPageStylesMatchTheProxys404Page(t *testing.T) {
+	style := func(path string) string {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := string(b)
+		start, end := strings.Index(s, "<style>"), strings.Index(s, "</style>")
+		if start < 0 || end < start {
+			t.Fatalf("%s has no <style> block", path)
+		}
+		// The waker's status badge shows any code, so it's named for that.
+		return strings.ReplaceAll(s[start:end], ".code-404 {", ".status {")
+	}
+	if style("page.html") != style("../services/default_page.html") {
+		t.Error("page.html's styles differ from internal/services/default_page.html's; keep the two in step")
+	}
+}
+
+func TestStartThatRunsOutOfTimePointsAtTheIdleLog(t *testing.T) {
+	// Docker's own start call hanging past the wake timeout: the container
+	// may never have run, so its log is no help.
+	f := newFakeEngine(shop(false))
+	f.startErr = fmt.Errorf("POST /containers/x/start: %w", context.DeadlineExceeded)
+	rw := httptest.NewRecorder()
+	newWaker(f).ServeHTTP(rw, wakeRequest(http.MethodGet, "/", "shop"))
+	if body := rw.Body.String(); !strings.Contains(body, `data-command="ingot logs idle"`) {
+		t.Errorf("status %d: a start that ran out of time doesn't point at ingot logs idle", rw.Code)
+	}
+	if !strings.Contains(rw.Body.String(), "in time") {
+		t.Error("a start that ran out of time is described as refused")
+	}
+}
+
+func TestUnlabelledContainerIsNotSentToIngotLs(t *testing.T) {
+	// ingot ls lists only labelled containers, so it can't show this one.
+	other := shop(false)
+	other.Project = ""
+	f := newFakeEngine(other)
+	rw := httptest.NewRecorder()
+	newWaker(f).ServeHTTP(rw, wakeRequest(http.MethodGet, "/", "shop"))
+	if body := rw.Body.String(); rw.Code != http.StatusNotFound || f.starts != 0 || strings.Contains(body, `id="copy"`) || !strings.Contains(body, "ingot_php_shop") {
+		t.Errorf("status %d, starts %d: want a 404 naming ingot_php_shop with no command", rw.Code, f.starts)
 	}
 }

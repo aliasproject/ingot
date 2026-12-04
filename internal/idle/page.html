@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <title>{{.Title}}</title>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <meta name="color-scheme" content="dark light" />
+        <link
+            rel="icon"
+            href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23121110'/%3E%3Cg transform='translate(5 5) scale(0.9167)' fill='none' stroke='%23E8A04C' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 18l3.2-8.5h12.6l3.2 8.5z'/%3E%3Cpath d='M5.7 9.5L8 6h8l2.3 3.5'/%3E%3C/g%3E%3C/svg%3E"
+        />
+        <!--
+            The idle waker's pages (internal/idle/waker.go), filled in by
+            html/template. Same look as the proxy's "No project here" page
+            (internal/services/default_page.html): keep the two in step.
+            Served offline, so no web fonts.
+        -->
+        <style>
+            :root {
+                --bg: #121110;
+                --well: #0d0c0b;
+                --ink: #ede6dc;
+                --dim: #d2c9bc;
+                --subtle: #a09689;
+                --soft: rgba(237, 230, 220, 0.12);
+                --accent: #e8a04c;
+                --ok: #9cc795;
+                --warn: #e6c86e;
+                --serif: "Newsreader", Georgia, "Times New Roman", serif;
+                --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo,
+                    Consolas, monospace;
+                --sans: -apple-system, BlinkMacSystemFont, "Segoe UI",
+                    Helvetica, Arial, sans-serif;
+            }
+
+            @media (prefers-color-scheme: light) {
+                :root {
+                    --bg: #f6f2eb;
+                    --well: #eee8de;
+                    --ink: #1c1915;
+                    --dim: #433c35;
+                    --subtle: #675e55;
+                    --soft: rgba(28, 25, 21, 0.12);
+                    --accent: #8f521c;
+                    --ok: #2f6b3a;
+                    --warn: #7a5f12;
+                }
+            }
+
+            * {
+                box-sizing: border-box;
+            }
+
+            html,
+            body,
+            h1,
+            p {
+                margin: 0;
+            }
+
+            body {
+                min-height: 100vh;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                background: var(--bg);
+                color: var(--ink);
+                font-family: var(--sans);
+                -webkit-font-smoothing: antialiased;
+            }
+
+            button:focus-visible,
+            .commands:focus-visible {
+                outline: 2px solid var(--accent);
+                outline-offset: 3px;
+                border-radius: 6px;
+            }
+
+            code {
+                font-family: var(--mono);
+                font-size: 0.9em;
+                color: var(--ink);
+                overflow-wrap: anywhere;
+            }
+
+            .sr-only {
+                position: absolute;
+                width: 1px;
+                height: 1px;
+                overflow: hidden;
+                clip: rect(0 0 0 0);
+                white-space: nowrap;
+            }
+
+            main {
+                width: 100%;
+                max-width: 560px;
+                padding: 64px 32px;
+                display: flex;
+                flex-direction: column;
+                gap: 28px;
+            }
+
+            .brand {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                color: var(--accent);
+            }
+
+            .wordmark {
+                font-family: var(--mono);
+                font-size: 16px;
+                font-weight: 600;
+                letter-spacing: -0.02em;
+                color: var(--ink);
+            }
+
+            .status {
+                margin-left: 4px;
+                font-family: var(--mono);
+                font-size: 12px;
+                color: var(--subtle);
+            }
+
+            .intro {
+                display: flex;
+                flex-direction: column;
+                gap: 14px;
+            }
+
+            h1 {
+                font-family: var(--serif);
+                font-weight: 500;
+                font-size: 40px;
+                line-height: 1.12;
+                letter-spacing: -0.01em;
+                overflow-wrap: anywhere;
+            }
+
+            h1 em {
+                color: var(--accent);
+            }
+
+            .lede {
+                font-size: 16px;
+                line-height: 1.6;
+                color: var(--dim);
+            }
+
+            .code {
+                display: flex;
+                flex-wrap: wrap;
+                align-items: center;
+                justify-content: space-between;
+                gap: 12px;
+                padding: 6px 6px 6px 18px;
+                background: var(--well);
+                border: 1px solid var(--soft);
+                border-radius: 10px;
+            }
+
+            .commands {
+                min-width: 0;
+                overflow-x: auto;
+                font-family: var(--mono);
+                font-size: 14px;
+                line-height: 1.7;
+                color: var(--dim);
+                white-space: nowrap;
+            }
+
+            .prompt {
+                color: var(--subtle);
+                user-select: none;
+            }
+
+            .run {
+                color: var(--ink);
+            }
+
+            .copy {
+                flex: 0 0 auto;
+                /* Wraps below the commands, on the right, when both
+                   don't fit on one line. */
+                margin-left: auto;
+                display: inline-flex;
+                align-items: center;
+                gap: 8px;
+                min-height: 44px;
+                min-width: 44px;
+                padding: 0 14px;
+                /* Transparent, but drawn in Windows high contrast mode. */
+                border: 1px solid transparent;
+                border-radius: 6px;
+                background: transparent;
+                color: var(--subtle);
+                font-family: var(--mono);
+                font-size: 12px;
+                font-weight: 600;
+                cursor: pointer;
+                transition: color 150ms cubic-bezier(0.4, 0, 0.2, 1);
+            }
+
+            .copy:hover {
+                color: var(--ink);
+            }
+
+            .copy .idle,
+            .copy.copied .done,
+            .copy.failed .fail {
+                display: inline-flex;
+                align-items: center;
+                gap: 8px;
+            }
+
+            .copy .done,
+            .copy .fail,
+            .copy.copied .idle,
+            .copy.failed .idle {
+                display: none;
+            }
+
+            .copy.copied .done {
+                color: var(--ok);
+            }
+
+            .copy.failed .fail {
+                color: var(--warn);
+            }
+
+            .hint {
+                font-size: 14px;
+                line-height: 1.6;
+                color: var(--subtle);
+            }
+
+            @media (max-width: 640px) {
+                main {
+                    padding: 40px 20px;
+                }
+
+                h1 {
+                    font-size: 32px;
+                }
+            }
+
+            @media (prefers-reduced-motion: reduce) {
+                .copy {
+                    transition: none;
+                }
+            }
+        </style>
+    </head>
+
+    <body>
+        <main>
+            <div class="brand">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 18l3.2-8.5h12.6l3.2 8.5z" /><path d="M5.7 9.5L8 6h8l2.3 3.5" /></svg>
+                <span class="wordmark">ingot</span>
+                <span class="status"><span aria-hidden="true">· </span>{{.Status}}</span>
+            </div>
+
+            <div class="intro">
+                <h1>{{.Title}}</h1>
+                <p class="lede">{{.Detail}}</p>
+            </div>
+{{- if .Command}}
+
+            <div class="code">
+                <div class="commands" tabindex="0" role="region" aria-label="Commands">
+{{- if .Project}}
+                    <div><span class="prompt" aria-hidden="true">$ </span>cd path/to/{{.Project}}</div>
+{{- end}}
+                    <div><span class="prompt" aria-hidden="true">$ </span><span class="run">{{.Command}}</span></div>
+                </div>
+                <button type="button" class="copy" id="copy" data-command="{{.Command}}">
+                    <span class="idle"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h9" /></svg>Copy {{.Command}}</span>
+                    <span class="done"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>Copied</span>
+                    <span class="fail">Couldn't copy</span>
+                </button>
+            </div>
+            <p class="sr-only" id="copy-status" role="status" aria-live="polite"></p>
+{{- end}}
+
+            <p class="hint">
+                Something else wrong? <code>ingot doctor</code> checks your
+                setup.
+            </p>
+        </main>
+
+        <script>
+            (function () {
+                var button = document.getElementById("copy");
+                var status = document.getElementById("copy-status");
+                if (!button) {
+                    return;
+                }
+                // Only the ingot command is copied: the folder's path
+                // isn't something this page can know, so the cd line is
+                // a guide.
+                var command = button.getAttribute("data-command");
+                var timer;
+
+                // The live region announces the result: the button's
+                // own text changes too, but most screen readers don't
+                // announce a focused button's new name.
+                function show(state, message) {
+                    button.classList.remove("copied", "failed");
+                    button.classList.add(state);
+                    // Clear first, so a repeat of the same message is
+                    // announced again.
+                    status.textContent = "";
+                    setTimeout(function () {
+                        status.textContent = message;
+                    }, 50);
+                    clearTimeout(timer);
+                    timer = setTimeout(function () {
+                        button.classList.remove(state);
+                        status.textContent = "";
+                    }, state === "copied" ? 1400 : 4000);
+                }
+
+                function copied() {
+                    show("copied", "Copied " + command);
+                }
+
+                function fallback() {
+                    var area = document.createElement("textarea");
+                    area.value = command;
+                    area.setAttribute("readonly", "");
+                    area.style.position = "fixed";
+                    area.style.opacity = "0";
+                    document.body.appendChild(area);
+                    area.select();
+                    area.setSelectionRange(0, command.length);
+                    var ok = false;
+                    try {
+                        ok = document.execCommand("copy");
+                    } catch (e) {}
+                    document.body.removeChild(area);
+                    // Selecting the textarea moved focus; give it back.
+                    button.focus();
+                    if (ok) {
+                        copied();
+                    } else {
+                        show("failed", "Couldn't copy. Select " + command + " in the commands and copy it yourself.");
+                    }
+                }
+
+                button.addEventListener("click", function () {
+                    if (navigator.clipboard && window.isSecureContext) {
+                        navigator.clipboard.writeText(command).then(copied, fallback);
+                    } else {
+                        fallback();
+                    }
+                });
+            })();
+        </script>
+    </body>
+</html>
