@@ -244,8 +244,10 @@ func (m *Manager) Start() error {
 	// The compose config must name every database, or compose leaves a
 	// database container out of date (and a removed one gone).
 	m.loadDatabases()
+	// A mark left behind only stops a lost container being brought back,
+	// so failing to clear one mustn't stop DNS, Caddy and Mailpit.
 	if err := m.clearRemovedMarks(); err != nil {
-		return err
+		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: %v\n", err)
 	}
 
 	// Generate compose configuration
@@ -852,7 +854,13 @@ func (m *Manager) RemoveDatabase(name string) (string, error) {
 
 	container := "ingot_" + name
 	if m.docker.ContainerExists(container) {
-		if err := m.docker.RemoveContainer(container, true); err != nil {
+		// Stop first, so the database shuts down cleanly and the kept data
+		// needs no crash recovery; rm -f alone kills it mid-write.
+		err := m.docker.StopContainer(container, 30)
+		if err == nil {
+			err = m.docker.RemoveContainer(container, true)
+		}
+		if err != nil {
 			// The database still runs, so don't leave it marked.
 			if marked {
 				m.docker.RemoveFileFromVolume(volume, removedMarker)

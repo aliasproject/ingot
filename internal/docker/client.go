@@ -271,19 +271,16 @@ type ContainerInfo struct {
 	// actual resolved image ID this container is running, which is what
 	// changes when the tag moves; compare that against a freshly pulled
 	// image's ID (GetImageID) to tell if a running container is stale.
-	Image   string            `json:"image"`
-	ImageID string            `json:"image_id"`
-	Status  string            `json:"status"`
-	State   string            `json:"state"`
-	Labels  map[string]string `json:"labels"`
-	Ports   []PortMapping     `json:"ports"`
-	// Volumes holds the names of the named volumes mounted in the
-	// container (bind mounts aren't listed).
-	Volumes    []string  `json:"volumes,omitempty"`
-	Networks   []string  `json:"networks"`
-	CreatedAt  time.Time `json:"created_at"`
-	StartedAt  time.Time `json:"started_at"`
-	FinishedAt time.Time `json:"finished_at,omitempty"`
+	Image      string            `json:"image"`
+	ImageID    string            `json:"image_id"`
+	Status     string            `json:"status"`
+	State      string            `json:"state"`
+	Labels     map[string]string `json:"labels"`
+	Ports      []PortMapping     `json:"ports"`
+	Networks   []string          `json:"networks"`
+	CreatedAt  time.Time         `json:"created_at"`
+	StartedAt  time.Time         `json:"started_at"`
+	FinishedAt time.Time         `json:"finished_at,omitempty"`
 }
 
 // PortMapping represents a container port mapping
@@ -330,10 +327,6 @@ func (c *Client) InspectContainer(name string) (*ContainerInfo, error) {
 				HostPort string `json:"HostPort"`
 			} `json:"PortBindings"`
 		} `json:"HostConfig"`
-		Mounts []struct {
-			Type string `json:"Type"`
-			Name string `json:"Name"`
-		} `json:"Mounts"`
 		Created time.Time `json:"Created"`
 	}
 
@@ -387,12 +380,6 @@ func (c *Client) InspectContainer(name string) (*ContainerInfo, error) {
 		}
 		return info.Ports[i].HostPort < info.Ports[j].HostPort
 	})
-
-	for _, m := range container.Mounts {
-		if m.Type == "volume" && m.Name != "" {
-			info.Volumes = append(info.Volumes, m.Name)
-		}
-	}
 
 	return info, nil
 }

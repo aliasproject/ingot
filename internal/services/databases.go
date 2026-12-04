@@ -228,7 +228,7 @@ func (m *Manager) loadDatabases() {
 		port := m.findAvailablePort(name, known)
 		m.config.AddDatabase(name, name, version, port)
 		known[name] = config.DatabaseConfig{Type: name, Version: version, Port: port}
-		fmt.Printf(utils.Colorize("[INFO]", utils.ColorBlue)+" Found %s data in %s with no container: 'ingot global start' runs it again on port %s.\n", name, databaseVolumeName(name, version), port)
+		fmt.Printf(utils.Colorize("[INFO]", utils.ColorBlue)+" Found %s data in %s with no container. 'ingot global start' runs it on port %s unless you remove it with 'ingot database remove'.\n", name, databaseVolumeName(name, version), port)
 	}
 }
 
