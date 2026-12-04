@@ -83,16 +83,16 @@ func (w *Waker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		if c.Project == "" {
 			owner = "wasn't created by Ingot"
 		}
-		w.page(rw, pageData{Status: http.StatusNotFound, Title: "No project here",
-			Detail: fmt.Sprintf("The container named for %s %s, so Ingot won't start it. ingot ls shows which projects Ingot knows.", project, owner)})
+		w.page(rw, pageData{Status: http.StatusNotFound, Title: "No project here", Command: "ingot ls",
+			Detail: fmt.Sprintf("The container named for %s %s, so Ingot won't start it. See which projects Ingot knows:", project, owner)})
 		return
 	}
 	if err != nil {
 		// Engine errors carry API paths and container IDs, and a share's
 		// visitors see this page: the details go to the log only.
 		w.Log.Printf("inspecting %s: %v", project, err)
-		w.page(rw, pageData{Status: http.StatusBadGateway, Title: "Couldn't check the project",
-			Detail: "Ingot couldn't ask Docker about this project."})
+		w.page(rw, pageData{Status: http.StatusBadGateway, Title: "Couldn't check the project", Command: "ingot logs idle",
+			Detail: "Ingot couldn't ask Docker about this project. The idle service's log says why:"})
 		return
 	}
 
@@ -101,7 +101,11 @@ func (w *Waker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		if err := w.wakeOnce(c); err != nil {
 			w.Log.Printf("waking %s: %v", project, err)
 			// As above, the engine's error stays in the log.
-			if errors.Is(err, errNotReady) || errors.Is(err, context.DeadlineExceeded) {
+			// Only start's own wait for the server returns errNotReady. A
+			// Docker call that runs out of time (context.DeadlineExceeded)
+			// means the container may never have run, so it goes with the
+			// refused starts below.
+			if errors.Is(err, errNotReady) {
 				// It started but never listened: the project's own log says why.
 				w.page(rw, pageData{Status: http.StatusGatewayTimeout, Title: "Project didn't start", Project: project, Command: "ingot logs",
 					Detail: fmt.Sprintf("%s %s. Check its logs from the project's folder:", project, errNotReady)})

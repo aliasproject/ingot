@@ -3,6 +3,7 @@ package idle
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -87,6 +88,9 @@ func TestOnlyStartsContainersOfTheNamedProject(t *testing.T) {
 		newWaker(f).ServeHTTP(rw, wakeRequest(http.MethodGet, "/", "shop"))
 		if rw.Code != http.StatusNotFound || f.starts != 0 {
 			t.Errorf("%s: status=%d starts=%d, want 404 and no start", name, rw.Code, f.starts)
+		}
+		if name == "label mismatch" && strings.Contains(rw.Body.String(), `data-command="ingot start"`) {
+			t.Error("label mismatch: offers ingot start, which would act on the other project's container")
 		}
 	}
 }
@@ -313,5 +317,17 @@ func TestPageStylesMatchTheProxys404Page(t *testing.T) {
 	}
 	if style("page.html") != style("../services/default_page.html") {
 		t.Error("page.html's styles differ from internal/services/default_page.html's; keep the two in step")
+	}
+}
+
+func TestStartThatRunsOutOfTimePointsAtTheIdleLog(t *testing.T) {
+	// Docker's own start call hanging past the wake timeout: the container
+	// may never have run, so its log is no help.
+	f := newFakeEngine(shop(false))
+	f.startErr = fmt.Errorf("POST /containers/x/start: %w", context.DeadlineExceeded)
+	rw := httptest.NewRecorder()
+	newWaker(f).ServeHTTP(rw, wakeRequest(http.MethodGet, "/", "shop"))
+	if body := rw.Body.String(); !strings.Contains(body, `data-command="ingot logs idle"`) {
+		t.Errorf("status %d: a start that ran out of time doesn't point at ingot logs idle", rw.Code)
 	}
 }
