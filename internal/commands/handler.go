@@ -259,7 +259,7 @@ func (h *Handler) handleDatabaseCommand(args []string) error {
 // handleCertCommand handles certificate commands
 func (h *Handler) handleCertCommand(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("missing cert subcommand. Use: cert [install|verify|debug|remove]")
+		return fmt.Errorf("missing cert subcommand. Use: cert [install|verify|debug|remove|repair|renew]")
 	}
 
 	switch args[0] {
@@ -274,6 +274,9 @@ func (h *Handler) handleCertCommand(args []string) error {
 
 	case "repair":
 		return h.handleCertRepair()
+
+	case "renew":
+		return h.handleCertRenew(args[1:])
 
 	case "generate":
 		if len(args) < 2 {
@@ -377,6 +380,133 @@ func (h *Handler) handleCertRepair() error {
 	}
 
 	fmt.Printf(utils.Colorize("[SUCCESS]", utils.ColorGreen)+" Repaired %d/%d vhost(s), Caddy restarted\n", repaired, len(names)+len(links))
+	return nil
+}
+
+// parseCertRenewArgs reads `cert renew`'s arguments: none for the project
+// in this folder, or --all for every project.
+func parseCertRenewArgs(args []string) (all bool, err error) {
+	for _, a := range args {
+		if a != "--all" {
+			return false, fmt.Errorf("unknown argument %q. Use: cert renew [--all]", a)
+		}
+		all = true
+	}
+	return all, nil
+}
+
+// certRenewTargets lists the projects `cert renew --all` looks at: every
+// container project, and every link served over HTTPS (an HTTP link has
+// no certificate). A name is listed once.
+func certRenewTargets(projects []string, links []*ssl.Link) []string {
+	seen := make(map[string]bool)
+	var names []string
+	add := func(name string) {
+		if name == "" || seen[name] {
+			return
+		}
+		seen[name] = true
+		names = append(names, name)
+	}
+	for _, p := range projects {
+		add(p)
+	}
+	for _, l := range links {
+		if l.HTTPS {
+			add(l.Project)
+		}
+	}
+	return names
+}
+
+// handleCertRenew replaces the certificate of the project in this folder,
+// or of every project with --all, with a new key and certificate signed by
+// the current Ingot CA, then reloads Caddy so it serves them. Unlike `cert
+// repair`, which only creates a certificate that's missing, it replaces one
+// that's there: expired, or signed by a CA that has since changed.
+func (h *Handler) handleCertRenew(args []string) error {
+	all, err := parseCertRenewArgs(args)
+	if err != nil {
+		return err
+	}
+
+	var names []string
+	if all {
+		projects, err := h.projects.List()
+		if err != nil {
+			return fmt.Errorf("failed to list projects: %w", err)
+		}
+		links, err := h.ssl.ListLinks()
+		if err != nil {
+			fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Couldn't read linked projects, so their certificates aren't renewed: %v\n", err)
+			links = nil
+		}
+		projectNames := make([]string, len(projects))
+		for i, p := range projects {
+			projectNames[i] = p.Name
+		}
+		names = certRenewTargets(projectNames, links)
+		if len(names) == 0 {
+			fmt.Println(utils.Colorize("[INFO]", utils.ColorBlue) + " No projects found")
+			return nil
+		}
+	} else {
+		proj, err := h.projects.GetCurrentProject()
+		if err != nil {
+			return err
+		}
+		if proj.Status == "not initialized" {
+			link, err := h.ssl.ReadLink(proj.Name)
+			if err != nil {
+				return err
+			}
+			if link == nil {
+				return fmt.Errorf("no project in this folder. Run 'ingot start' or 'ingot link <port>' first, or 'ingot cert renew --all' for every project")
+			}
+			if !link.HTTPS {
+				return fmt.Errorf("%s is linked over HTTP, so it has no certificate to renew", proj.Name)
+			}
+		}
+		names = []string{proj.Name}
+	}
+
+	fmt.Printf("🔒 Renewing SSL certificates for %d project(s)...\n", len(names))
+
+	var errs []string
+	renewed := 0
+	for _, name := range names {
+		domain := name + ".test"
+		// A project without a certificate is served over HTTP (`cert
+		// remove`, or SSL turned off): issuing one wouldn't change that.
+		if !h.ssl.CertificateExists(domain) {
+			if !all {
+				return fmt.Errorf("%s has no certificate, so it's served over HTTP. Run 'ingot start' to set up HTTPS", domain)
+			}
+			fmt.Printf("  Skipping %s: it has no certificate (served over HTTP)\n", domain)
+			continue
+		}
+		fmt.Printf("  Issuing a new certificate for %s...\n", domain)
+		if err := h.ssl.RenewCertificate(domain); err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", name, err))
+			continue
+		}
+		renewed++
+	}
+
+	if renewed > 0 {
+		if h.docker.IsContainerRunning("ingot_proxy") {
+			if err := h.ssl.ReloadCaddy(); err != nil {
+				errs = append(errs, fmt.Sprintf("failed to reload Caddy: %v. Run 'ingot global restart' to load the new certificates", err))
+			}
+		} else {
+			fmt.Println(utils.Colorize("[INFO]", utils.ColorBlue) + " Caddy isn't running; it loads the new certificates when it starts ('ingot global start')")
+		}
+	}
+
+	if len(errs) > 0 {
+		return fmt.Errorf("renewed %d certificate(s); failed:\n  %s", renewed, strings.Join(errs, "\n  "))
+	}
+	fmt.Printf(utils.Colorize("[SUCCESS]", utils.ColorGreen)+" Renewed %d certificate(s)\n", renewed)
 	return nil
 }
 
@@ -1865,6 +1995,8 @@ COMMANDS:
     cert debug         Debug certificate issues
     cert remove        Remove SSL certificate (fallback to HTTP)
     cert repair        Regenerate all vhosts (no container start) + restart Caddy
+    cert renew [--all] Issue a new certificate for this project (or every
+                        project) from the current CA + reload Caddy
 
   Network:
     network-help       Show network configuration help
