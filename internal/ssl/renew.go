@@ -31,6 +31,19 @@ done`
 // renewDiscardScript deletes the old files once the new ones are in place.
 const renewDiscardScript = `cd "$CERTS" && rm -f "$DOMAIN.crt` + renewSuffix + `" "$DOMAIN.key` + renewSuffix + `" "$DOMAIN.csr` + renewSuffix + `"`
 
+// renewRecoverScript finishes a renewal that was interrupted (Ctrl-C, a
+// Docker crash) before its old files were restored or deleted. If a new
+// key and certificate were both written, the old files are deleted;
+// otherwise the old ones are put back, as renewRestoreScript does. With no
+// old files left over it does nothing.
+const renewRecoverScript = `cd "$CERTS" || exit 1
+[ -f "$DOMAIN.crt` + renewSuffix + `" ] || [ -f "$DOMAIN.key` + renewSuffix + `" ] || exit 0
+if [ -f "$DOMAIN.crt" ] && [ -f "$DOMAIN.key" ]; then
+	` + renewDiscardScript + `
+else
+	` + renewRestoreScript + `
+fi`
+
 func (m *Manager) runCertScript(domain, script string) error {
 	return m.docker.Run("run", "--rm",
 		"-v", "ingot_certs:/certificates",
@@ -39,6 +52,14 @@ func (m *Manager) runCertScript(domain, script string) error {
 		"alpine:latest",
 		"sh", "-c", script,
 	)
+}
+
+// RecoverInterruptedRenewal puts domain's certificate back in order after
+// a `cert renew` that stopped halfway, which left the vhost pointing at
+// files that had been moved aside. Run it before checking whether the
+// certificate exists.
+func (m *Manager) RecoverInterruptedRenewal(domain string) error {
+	return m.runCertScript(domain, renewRecoverScript)
 }
 
 // RenewCertificate replaces domain's certificate with a new key and a new

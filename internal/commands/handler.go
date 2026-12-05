@@ -476,6 +476,12 @@ func (h *Handler) handleCertRenew(args []string) error {
 	renewed := 0
 	for _, name := range names {
 		domain := name + ".test"
+		// An earlier renew that stopped halfway leaves the certificate
+		// moved aside; put it back so it's found below and renewed.
+		if err := h.ssl.RecoverInterruptedRenewal(domain); err != nil {
+			errs = append(errs, fmt.Sprintf("%s: failed to recover an interrupted renewal: %v", name, err))
+			continue
+		}
 		// A project without a certificate is served over HTTP (`cert
 		// remove`, or SSL turned off): issuing one wouldn't change that.
 		if !h.ssl.CertificateExists(domain) {
