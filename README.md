@@ -199,7 +199,14 @@ ingot cert install    # Install the CA into your system trust store
 ingot cert verify     # Check whether it's installed
 ingot cert debug      # Detailed certificate/Caddy diagnostics
 ingot cert repair     # Regenerate vhosts and restart Caddy
+ingot cert renew      # New certificate for this project from the current CA
+ingot cert renew --all  # ...for every project
 ```
+
+`cert repair` only creates a certificate that's missing. `cert renew`
+replaces one that's there, for example after the CA changed, with a new key
+and a certificate signed by the current CA, then reloads Caddy. If issuing
+fails, the old certificate stays in place.
 
 ### Everything else
 
