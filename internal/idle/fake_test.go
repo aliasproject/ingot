@@ -95,3 +95,10 @@ func (f *fakeEngine) Stop(_ context.Context, id string, _ time.Duration) error {
 }
 
 var discard = log.New(io.Discard, "", 0)
+
+// startCount is starts, read under the lock: wakes run in their own goroutine.
+func (f *fakeEngine) startCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.starts
+}

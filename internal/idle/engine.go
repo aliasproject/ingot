@@ -32,6 +32,7 @@ type Container struct {
 	Project   string // ProjectLabel value
 	Idle      string // IdleLabel value
 	Port      string // PortLabel value; empty means 80
+	Runtime   string // RuntimeLabel value; empty means PHP
 	Running   bool
 	StartedAt string // RFC 3339; from Inspect only
 	MainPID   int    // host PID of the main process; from Inspect only
@@ -125,6 +126,7 @@ func (e *SocketEngine) ListProjects(ctx context.Context) ([]Container, error) {
 			Project: c.Labels[ProjectLabel],
 			Idle:    c.Labels[IdleLabel],
 			Port:    c.Labels[PortLabel],
+			Runtime: c.Labels[RuntimeLabel],
 			Running: c.State == "running",
 		})
 	}
@@ -158,6 +160,7 @@ func (e *SocketEngine) Inspect(ctx context.Context, name string) (*Container, er
 		Project:   c.Config.Labels[ProjectLabel],
 		Idle:      c.Config.Labels[IdleLabel],
 		Port:      c.Config.Labels[PortLabel],
+		Runtime:   c.Config.Labels[RuntimeLabel],
 		Running:   c.State.Running,
 		StartedAt: c.State.StartedAt,
 		MainPID:   c.State.Pid,

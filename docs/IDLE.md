@@ -46,7 +46,19 @@ the projects you were using come back.
 container is stopped, Caddy can't reach it, and the request goes to
 `ingot_idle` instead. It starts the container, waits until it accepts
 connections (usually under a second), then replies with a `307` redirect to
-the same URL so the browser tries again. With a `307` the browser resends the
+the same URL so the browser tries again. If the project isn't listening after
+15 seconds, the browser gets a "Starting" page (`503`) instead, while the
+wake carries on; the page asks for the same URL every two seconds and reloads
+once the project answers. A project gets a minute to start listening, or 20
+minutes for a Laravel for Rust project, whose dev server compiles first (a
+cold debug build takes minutes). Its compile counts as CPU use, so it isn't
+stopped mid-build. If the container stops while it starts (a compile error,
+say), it's started once more, in case it was still stopping when the request
+came in; if it stops again, the page says so and points at `ingot logs`. A
+failed wake is remembered for 15 seconds, so the reload after it shows the
+failure rather than starting another wake. Once the project answers, the
+Starting page reloads, which resubmits a form POST that woke it (the browser
+asks first). Other clients get the `503` with `Retry-After: 2`. With a `307` the browser resends the
 original method and body, so a form POST or an API call is resubmitted, not
 turned into a GET. The waker itself only ever sees a bodiless GET. Only
 Caddy's own upstream failures (502, 503, 504) go to the waker, so an app's
