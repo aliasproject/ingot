@@ -2,6 +2,7 @@ package project
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 )
@@ -86,4 +87,30 @@ func resolveProjectName(found string, labelled bool, requested string) (string, 
 		return "", fmt.Errorf("this folder is already the project '%s'. Run 'ingot remove' first to start it as '%s'", found, requested)
 	}
 	return requested, nil
+}
+
+// otherFolder says whose project a container named for this folder's project
+// is, when it isn't this folder's (cwd): the folder it was started from, or
+// "" if it's fine to use. A container started from a folder that no longer
+// exists is treated as this folder's, moved or renamed. One with no path
+// label predates the label; it's this folder's unless --name chose it
+// (explicit), in which case it can't be told apart from another folder's.
+func otherFolder(started, cwd string, explicit bool, exists func(string) bool) string {
+	switch {
+	case started == cwd:
+		return ""
+	case started == "":
+		if explicit {
+			return "another folder"
+		}
+		return ""
+	case exists(started):
+		return started
+	}
+	return ""
+}
+
+func folderExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }

@@ -48,3 +48,25 @@ func TestResolveProjectName(t *testing.T) {
 		t.Error("--name on a folder that already has another project: want an error")
 	}
 }
+
+func TestOtherFolder(t *testing.T) {
+	exists := func(p string) bool { return p == "/repo/server" || p == "/other/gps" }
+	cases := []struct {
+		name         string
+		started, cwd string
+		explicit     bool
+		want         string
+	}{
+		{"this folder's own container", "/other/gps", "/other/gps", false, ""},
+		{"another live folder's, by folder name", "/repo/server", "/other/server", false, "/repo/server"},
+		{"another live folder's, by --name", "/repo/server", "/other/x", true, "/repo/server"},
+		{"started from a folder since moved", "/gone/server", "/repo2/server", false, ""},
+		{"no path label, folder name", "", "/repo/shop", false, ""},
+		{"no path label, --name", "", "/repo/server", true, "another folder"},
+	}
+	for _, c := range cases {
+		if got := otherFolder(c.started, c.cwd, c.explicit, exists); got != c.want {
+			t.Errorf("%s: otherFolder = %q, want %q", c.name, got, c.want)
+		}
+	}
+}

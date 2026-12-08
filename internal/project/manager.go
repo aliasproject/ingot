@@ -147,14 +147,11 @@ func (m *Manager) GetCurrentProject() (*Project, error) {
 
 	// Check if project is initialized
 	info, err := m.docker.InspectContainer(container)
-	if err == nil && name != found {
-		// --name chose a project that isn't this folder's: it belongs to
-		// another folder.
-		where := info.Labels[pathLabel]
-		if where == "" {
-			where = "another folder"
+	if err == nil && !labelled {
+		// The container named for this folder wasn't started from it.
+		if owner := otherFolder(info.Labels[pathLabel], cwd, name != found, folderExists); owner != "" {
+			return nil, fmt.Errorf("'%s' is already the project in %s. Run 'ingot remove' there first, or run 'ingot start --name <name>' here to start this folder under another name", name, owner)
 		}
-		return nil, fmt.Errorf("'%s' is already the project in %s. Run 'ingot remove' there first, or choose another --name", name, where)
 	}
 	if err != nil {
 		if err == docker.ErrContainerNotFound {
@@ -833,7 +830,7 @@ func (m *Manager) List() ([]*Project, error) {
 
 		projects = append(projects, &Project{
 			Name:       name,
-			Path:       info.Labels["ingot.project.path"],
+			Path:       info.Labels[pathLabel],
 			PHPVersion: phpVersion,
 			Runtime:    runtime,
 			Port:       info.Labels[idle.PortLabel],
