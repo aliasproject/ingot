@@ -737,36 +737,32 @@ func (m *Manager) RetargetPort(projectName, port string) error {
 	return nil
 }
 
-// RepointVhosts points the vhosts of projects whose containers were just
-// renamed (project.Manager.RenameOldContainers) at the new names: the
-// project's own vhost and its share vhost, which are the files named
-// <project>.*. The caller reloads Caddy. A vhost it can't rewrite is
-// reported, and `ingot start` in that project writes it again.
-func (m *Manager) RepointVhosts(projects []string) {
-	if len(projects) == 0 {
-		return
-	}
+// VhostRepointer returns a function that points a project's vhosts at
+// its container's new name (project.Manager.RenameOldContainers): its own
+// vhost and its share vhost, the files named <project>.*. The vhosts are
+// listed once, here. The caller reloads Caddy.
+func (m *Manager) VhostRepointer() (func(project string) error, error) {
 	files, err := m.docker.ListVolumeFiles("ingot_vhosts", "*.caddyfile")
 	if err != nil {
-		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Couldn't list the vhosts to point them at the renamed containers (%v). Run 'ingot start' in each project.\n", err)
-		return
+		return nil, fmt.Errorf("failed to list the vhosts: %w", err)
 	}
-	for _, project := range projects {
+	return func(project string) error {
 		for _, file := range files {
 			if !strings.HasPrefix(file, project+".") {
 				continue
 			}
 			content, err := m.docker.ReadFileFromVolume("ingot_vhosts", file)
-			if err == nil {
-				if updated := RepointUpstream(content, project); updated != content {
-					err = m.docker.WriteFileToVolume("ingot_vhosts", file, []byte(updated))
+			if err != nil {
+				return fmt.Errorf("failed to read %s: %w", file, err)
+			}
+			if updated := RepointUpstream(content, project); updated != content {
+				if err := m.docker.WriteFileToVolume("ingot_vhosts", file, []byte(updated)); err != nil {
+					return fmt.Errorf("failed to write %s: %w", file, err)
 				}
 			}
-			if err != nil {
-				fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Couldn't point %s at %s (%v). Run 'ingot start' in that project.\n", file, idle.ContainerName(project), err)
-			}
 		}
-	}
+		return nil
+	}, nil
 }
 
 // RepointUpstream changes a vhost's reverse_proxy upstream from the
