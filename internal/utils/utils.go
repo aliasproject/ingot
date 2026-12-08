@@ -24,14 +24,27 @@ func PromptYesNo(prompt string) bool {
 	return false
 }
 
-// SelectOption presents options and returns the user's selection
+// SelectOption presents options and returns the user's selection. If input
+// ends before a valid choice (stdin closed, as in a script), it says so and
+// exits with status 1 rather than asking again for ever.
 func SelectOption(prompt string, options []string) string {
+	choice, ok := selectFrom(os.Stdin, prompt, options)
+	if !ok {
+		fmt.Fprintf(os.Stderr, "\nNo answer to %q: input ended. Run it in a terminal, or pass the choice as an argument if the command takes one.\n", prompt)
+		os.Exit(1)
+	}
+	return choice
+}
+
+// selectFrom is SelectOption reading from r. ok is false when r ends before
+// a valid choice.
+func selectFrom(r io.Reader, prompt string, options []string) (choice string, ok bool) {
 	if len(options) == 0 {
-		return ""
+		return "", true
 	}
 
 	if len(options) == 1 {
-		return options[0]
+		return options[0], true
 	}
 
 	fmt.Println(promptLine(prompt))
@@ -39,24 +52,25 @@ func SelectOption(prompt string, options []string) string {
 		fmt.Printf("%d. %s\n", i+1, option)
 	}
 
+	scanner := bufio.NewScanner(r)
 	for {
 		fmt.Print("Choice: ")
-		scanner := bufio.NewScanner(os.Stdin)
-		if scanner.Scan() {
-			input := strings.TrimSpace(scanner.Text())
+		if !scanner.Scan() {
+			return "", false
+		}
+		input := strings.TrimSpace(scanner.Text())
 
-			// Try to parse as number
-			if choice, err := strconv.Atoi(input); err == nil {
-				if choice >= 1 && choice <= len(options) {
-					return options[choice-1]
-				}
+		// Try to parse as number
+		if n, err := strconv.Atoi(input); err == nil {
+			if n >= 1 && n <= len(options) {
+				return options[n-1], true
 			}
+		}
 
-			// Check if input matches an option
-			for _, option := range options {
-				if strings.EqualFold(input, option) {
-					return option
-				}
+		// Check if input matches an option
+		for _, option := range options {
+			if strings.EqualFold(input, option) {
+				return option, true
 			}
 		}
 
