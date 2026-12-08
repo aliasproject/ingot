@@ -22,7 +22,11 @@ func (m *Manager) RenameOldContainers() ([]string, error) {
 	}
 	var renamed []string
 	for _, old := range containers {
-		if !strings.HasPrefix(old, idle.LegacyContainerPrefix) || IsPreviousContainer(old) {
+		if !strings.HasPrefix(old, idle.LegacyContainerPrefix) {
+			continue
+		}
+		info, err := m.docker.InspectContainer(old)
+		if err != nil || IsPreviousContainer(old, info.Labels[idle.ProjectLabel]) {
 			continue
 		}
 		project := strings.TrimPrefix(old, idle.LegacyContainerPrefix)

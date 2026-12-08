@@ -566,7 +566,7 @@ func (m *Manager) Remove(force bool) error {
 		}
 	}
 
-	// No project configuration files to remove
+	m.removePrevious(project.Name, project.Container)
 
 	return nil
 }
@@ -748,12 +748,12 @@ func (m *Manager) List() ([]*Project, error) {
 	projects := make([]*Project, 0, len(containers))
 
 	for _, containerName := range containers {
-		if containerName == "" || IsPreviousContainer(containerName) {
+		if containerName == "" {
 			continue
 		}
 
 		info, err := m.docker.InspectContainer(containerName)
-		if err != nil {
+		if err != nil || IsPreviousContainer(containerName, info.Labels["ingot.project.name"]) {
 			continue
 		}
 
@@ -1306,8 +1306,14 @@ func hostUser() string {
 func (m *Manager) findContainer(name string) (string, *docker.ContainerInfo, error) {
 	for _, container := range idle.ContainerNames(name) {
 		info, err := m.docker.InspectContainer(container)
-		if err == docker.ErrContainerNotFound && m.recoverPrevious(name, container) {
-			info, err = m.docker.InspectContainer(container)
+		if err == docker.ErrContainerNotFound {
+			recovered, recoverErr := m.recoverPrevious(name, container)
+			if recoverErr != nil {
+				return container, nil, recoverErr
+			}
+			if recovered {
+				info, err = m.docker.InspectContainer(container)
+			}
 		}
 		if err != docker.ErrContainerNotFound {
 			return container, info, err
@@ -1316,9 +1322,14 @@ func (m *Manager) findContainer(name string) (string, *docker.ContainerInfo, err
 	return m.getContainerName(name), nil, docker.ErrContainerNotFound
 }
 
+// ContainerName is the name of a project's container.
+func ContainerName(projectName string) string {
+	return idle.ContainerName(projectName)
+}
+
 // getContainerName returns the container name for a project
 func (m *Manager) getContainerName(projectName string) string {
-	return idle.ContainerName(projectName)
+	return ContainerName(projectName)
 }
 
 // ValidatePHPVersion checks if a PHP version is valid
