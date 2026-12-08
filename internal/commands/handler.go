@@ -660,6 +660,16 @@ func (h *Handler) handleInit(args []string) error {
 
 // handleStart starts the current project
 func (h *Handler) handleStart(args ...string) error {
+	name, args, err := takeNameFlag(args)
+	if err != nil {
+		return err
+	}
+	if name != "" {
+		if err := h.projects.UseName(name); err != nil {
+			return err
+		}
+	}
+
 	// Get project info early for cleanup purposes
 	proj, err := h.projects.GetCurrentProject()
 	if err != nil {
@@ -866,6 +876,29 @@ func (h *Handler) handleStart(args ...string) error {
 	// Something went wrong if we get here
 	cleanupOnFailure("project started but status is unclear")
 	return fmt.Errorf("project started but status is unclear. Run 'ingot status' to check")
+}
+
+// takeNameFlag takes `--name <name>` or `--name=<name>` out of start's
+// arguments, leaving the rest (a PHP version) in order.
+func takeNameFlag(args []string) (name string, rest []string, err error) {
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--name":
+			if i+1 >= len(args) {
+				return "", nil, fmt.Errorf("--name needs a project name, for example: ingot start --name myapp")
+			}
+			name = args[i+1]
+			i++
+		case strings.HasPrefix(a, "--name="):
+			name = strings.TrimPrefix(a, "--name=")
+			if name == "" {
+				return "", nil, fmt.Errorf("--name needs a project name, for example: ingot start --name myapp")
+			}
+		default:
+			rest = append(rest, a)
+		}
+	}
+	return name, rest, nil
 }
 
 // startPHPVersion is the PHP version `ingot start` asks Start for. A
@@ -1943,7 +1976,9 @@ COMMANDS:
   Projects:
     start [version]    Start the project, setting it up on first run. The
                         version is a PHP version (PHP projects only); with
-                        none, an existing project keeps its own
+                        none, an existing project keeps its own.
+                        --name <name> names a new project (<name>.test)
+                        instead of after its folder
     stop               Stop the current project until the next start
     restart            Restart the current project
     rebuild            Force-recreate the container from a fresh image
@@ -2031,6 +2066,7 @@ QUICK START:
 EXAMPLES:
   ingot start              # Start the project in this folder
   ingot start 8.3          # Start a PHP project with PHP 8.3
+  ingot start --name gps   # In a monorepo's server/ folder: https://gps.test
   ingot php 8.2            # Change a PHP project to PHP 8.2
   ingot server-root public # Serve a PHP project from 'public'
   ingot image dockerfile   # Build from the project's own Dockerfile

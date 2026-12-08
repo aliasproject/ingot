@@ -93,7 +93,14 @@ only what applies to it:
   [Apps in other languages](#apps-in-other-languages).
 
 None of this is asked again on later starts — it's stored on the project's
-container labels. Your project is then available at `https://<name>.test`.
+container labels. Your project is then available at `https://<name>.test`,
+where the name is the folder's.
+
+For an app in a subfolder of a bigger repo, such as `server/`, give it the
+repo's name on its first start: `ingot start --name gps` in `server/` serves
+it at `https://gps.test`. Later commands in that folder find it by its path,
+so the name is given only once. To rename a project, `ingot remove` it and
+start it again with the new name.
 
 For an app you run yourself, start it, then run `ingot link <port>` in its
 folder instead. See [Apps you run yourself](#apps-you-run-yourself-ingot-link).
@@ -104,6 +111,7 @@ folder instead. See [Apps you run yourself](#apps-you-run-yourself-ingot-link).
 
 ```
 ingot start [version]    Start (or create) the project container; the version is a PHP version (PHP only), and with none an existing project keeps its own
+ingot start --name <n>   On first start, name the project <n> (https://<n>.test) instead of after its folder
 ingot stop               Stop the project container
 ingot restart            Restart the project container
 ingot remove / rm        Remove the project container

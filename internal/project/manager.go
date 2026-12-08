@@ -25,6 +25,9 @@ type Manager struct {
 	docker *docker.Client
 	config *config.Config
 	mu     sync.RWMutex
+
+	// requestedName is `ingot start --name` (UseName); empty otherwise.
+	requestedName string
 }
 
 // NewManager creates a new project manager
@@ -132,11 +135,27 @@ func (m *Manager) GetCurrentProject() (*Project, error) {
 		return nil, fmt.Errorf("failed to get current directory: %w", err)
 	}
 
-	name := filepath.Base(cwd)
+	found, labelled, err := m.projectNameAt(cwd)
+	if err != nil {
+		return nil, err
+	}
+	name, err := resolveProjectName(found, labelled, m.requestedName)
+	if err != nil {
+		return nil, err
+	}
 	container := m.getContainerName(name)
 
 	// Check if project is initialized
 	info, err := m.docker.InspectContainer(container)
+	if err == nil && name != found {
+		// --name chose a project that isn't this folder's: it belongs to
+		// another folder.
+		where := info.Labels[pathLabel]
+		if where == "" {
+			where = "another folder"
+		}
+		return nil, fmt.Errorf("'%s' is already the project in %s. Run 'ingot remove' there first, or choose another --name", name, where)
+	}
 	if err != nil {
 		if err == docker.ErrContainerNotFound {
 			return &Project{
@@ -1277,7 +1296,7 @@ func (m *Manager) createContainer(project *Project) error {
 		Environment: envVars,
 		Labels: map[string]string{
 			"ingot.project.name":            project.Name,
-			"ingot.project.path":            project.Path,
+			pathLabel:                       project.Path,
 			"ingot.project.php_version":     project.PHPVersion,
 			"ingot.project.server_root":     project.ServerRoot,
 			"ingot.project.image_type":      project.ImageType,
