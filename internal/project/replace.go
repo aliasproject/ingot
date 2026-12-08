@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -13,27 +15,47 @@ import (
 )
 
 // previousSuffix names a project's old container while a new one replaces
-// it: ingot_php_shop.previous. A name given with --name can't hold a dot,
-// and a container found under it is only touched if its project label
+// it, with the time the swap started: ingot_php_shop.previous-1765230000.
+// The name is the swap's only record, so a swap needs no lock or file. A
+// container found under such a name is only touched if its project label
 // matches.
-const previousSuffix = ".previous"
+const previousSuffix = ".previous-"
 
-// previousName is the name a container is moved to while it's replaced.
-func previousName(container string) string {
-	return container + previousSuffix
+// previousName is the name a container is moved to while it's replaced,
+// in a swap started at at.
+func previousName(container string, at time.Time) string {
+	return container + previousSuffix + strconv.FormatInt(at.Unix(), 10)
+}
+
+// parsePrevious reports whether name is container set aside, and when
+// that swap started.
+func parsePrevious(name, container string) (time.Time, bool) {
+	stamp, ok := strings.CutPrefix(name, container+previousSuffix)
+	if !ok {
+		return time.Time{}, false
+	}
+	secs, err := strconv.ParseInt(stamp, 10, 64)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return time.Unix(secs, 0), true
 }
 
 // IsPreviousContainer reports whether a container called name, labelled
 // as project's, is that project's old container set aside while it's
-// replaced. The label tells it from a project whose own name ends in
-// .previous.
+// replaced. The label tells it from a project whose own name looks like
+// one.
 func IsPreviousContainer(name, project string) bool {
-	return project != "" && name == previousName(ContainerName(project))
+	if project == "" {
+		return false
+	}
+	_, ok := parsePrevious(name, ContainerName(project))
+	return ok
 }
 
-// previousAge is how long after it was stopped a set-aside container is
-// still taken to belong to a swap in progress, which takes seconds. Only
-// an older one is put back by recoverPrevious.
+// previousAge is how long after its swap started a set-aside container is
+// still taken to belong to a swap in progress, which takes seconds once
+// the image is ready. Only an older one is put back by recoverPrevious.
 const previousAge = time.Minute
 
 // startCheck is how long a new container has to keep running before it
@@ -51,6 +73,10 @@ type containerOps interface {
 	Remove(name string) error
 	LogTail(name string) string
 	Sleep(d time.Duration)
+	Now() time.Time
+	// Asides lists the containers set aside from name by earlier swaps,
+	// whoever they belong to.
+	Asides(name string) []string
 }
 
 type dockerOps struct{ c *docker.Client }
@@ -64,6 +90,25 @@ func (d dockerOps) Start(name string) error      { return d.c.StartContainer(nam
 func (d dockerOps) Remove(name string) error     { return d.c.RemoveContainer(name, true) }
 func (d dockerOps) LogTail(name string) string   { return d.c.LogTail(name, 15) }
 func (d dockerOps) Sleep(t time.Duration)        { time.Sleep(t) }
+func (d dockerOps) Now() time.Time               { return time.Now() }
+func (d dockerOps) Asides(name string) []string  { return listAsides(d.c, name) }
+
+// listAsides lists the containers named like ones set aside from container.
+func listAsides(c *docker.Client, container string) []string {
+	// Docker's name filter is a regular expression; the prefix check below
+	// is the exact one.
+	names, err := c.ListContainers("name=" + regexp.QuoteMeta(container+previousSuffix))
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, n := range names {
+		if _, ok := parsePrevious(n, container); ok {
+			out = append(out, n)
+		}
+	}
+	return out
+}
 
 // replace swaps the project's container for a new one with the project's
 // current settings. The image is pulled or built first, while the old
@@ -109,24 +154,11 @@ func replaceContainer(ops containerOps, name string, running bool, create func()
 		return stopIfWanted(ops, name, running)
 	}
 
-	aside := previousName(name)
-	if leftover, err := ops.Inspect(aside); err == nil && leftover != nil {
-		// An earlier swap that was killed outright; the container in place
-		// is newer, so this one goes. One that isn't this project's isn't
-		// Ingot's to remove.
-		project := old.Labels["ingot.project.name"]
-		if project == "" || leftover.Labels["ingot.project.name"] != project {
-			return fmt.Errorf("can't set the old container aside: another container is called %s", aside)
-		}
-		if err := ops.Remove(aside); err != nil {
-			return fmt.Errorf("failed to remove %s, left by an earlier replace: %w", aside, err)
-		}
-	}
+	aside := previousName(name, ops.Now())
 
-	// Stopped before it's renamed, so an aside container is always a
-	// stopped one, and its stop time says how old the swap is (see
-	// recoverPrevious). The idle waker may start it again before the
-	// rename, so it's stopped again after.
+	// Stopped before it's renamed, so a set-aside container is always a
+	// stopped one. The idle waker may start it again before the rename, so
+	// it's stopped again after.
 	wasRunning := old.State == "running"
 	if wasRunning {
 		if err := ops.Stop(name); err != nil {
@@ -156,6 +188,14 @@ func replaceContainer(ops containerOps, name string, running bool, create func()
 
 	if err := ops.Remove(aside); err != nil {
 		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" The new container is running, but the old one couldn't be removed (%v). Remove it with: docker rm -f %s\n", err, aside)
+	}
+	// Containers earlier swaps left aside when they were killed outright:
+	// the one in place is newer. Another project's aren't Ingot's to remove.
+	project := old.Labels["ingot.project.name"]
+	for _, leftover := range ops.Asides(name) {
+		if info, err := ops.Inspect(leftover); err == nil && project != "" && info.Labels["ingot.project.name"] == project {
+			ops.Remove(leftover)
+		}
 	}
 	return stopIfWanted(ops, name, running)
 }
@@ -234,39 +274,43 @@ func indent(s string) string {
 // recoverPrevious puts back a project's old container that a swap killed
 // outright left aside, when the project has no other: otherwise the
 // project would look new, and starting it would lose its settings. It
-// reports whether it did. A set-aside container that may belong to a swap
-// still running, in another terminal, is left alone and reported as an
-// error: putting it back mid-swap would make that swap's clean-up remove
-// it.
+// reports whether it did. A set-aside container whose swap started less
+// than previousAge ago may belong to a swap still running in another
+// terminal, so it's left alone and reported as an error: putting it back
+// mid-swap would make that swap's clean-up remove it.
 func (m *Manager) recoverPrevious(name, container string) (bool, error) {
-	aside := previousName(container)
-	info, err := m.docker.InspectContainer(aside)
-	if err != nil || info.Labels["ingot.project.name"] != name {
+	var newest string
+	var started time.Time
+	for _, aside := range listAsides(m.docker, container) {
+		info, err := m.docker.InspectContainer(aside)
+		if err != nil || info.Labels["ingot.project.name"] != name {
+			continue
+		}
+		if at, _ := parsePrevious(aside, container); newest == "" || at.After(started) {
+			newest, started = aside, at
+		}
+	}
+	if newest == "" {
 		return false, nil
 	}
-	if !swapOver(info, time.Now()) {
-		return false, fmt.Errorf("'%s' is being recreated by another ingot command. Try again in a minute. If none is running, its old container is kept as %s", name, aside)
+	if time.Since(started) < previousAge {
+		return false, fmt.Errorf("'%s' is being recreated by another ingot command. Try again in a minute. If none is running, its old container is kept as %s", name, newest)
 	}
-	if err := m.docker.RenameContainer(aside, container); err != nil {
-		return false, fmt.Errorf("'%s' has no container, but its previous one is kept as %s and couldn't be put back: %w", name, aside, err)
+	if err := m.docker.RenameContainer(newest, container); err != nil {
+		return false, fmt.Errorf("'%s' has no container, but its previous one is kept as %s and couldn't be put back: %w", name, newest, err)
 	}
 	fmt.Printf(utils.Colorize("[RECOVERED]", utils.ColorCyan)+" Put back the container for '%s', which an interrupted replace left aside\n", name)
 	return true, nil
 }
 
-// swapOver reports whether a set-aside container can no longer belong to
-// a swap in progress: it has been stopped for previousAge.
-func swapOver(info *docker.ContainerInfo, now time.Time) bool {
-	return info.State != "running" && !info.FinishedAt.IsZero() && now.Sub(info.FinishedAt) >= previousAge
-}
-
-// removePrevious removes a project's set-aside container, if there is
-// one, so a removed project can't be put back by recoverPrevious.
+// removePrevious removes a project's set-aside containers, so a removed
+// project can't be put back by recoverPrevious.
 func (m *Manager) removePrevious(name, container string) {
-	aside := previousName(container)
-	if info, err := m.docker.InspectContainer(aside); err == nil && info.Labels["ingot.project.name"] == name {
-		if err := m.docker.RemoveContainer(aside, true); err != nil {
-			fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Couldn't remove %s, the project's previous container: %v\n", aside, err)
+	for _, aside := range listAsides(m.docker, container) {
+		if info, err := m.docker.InspectContainer(aside); err == nil && info.Labels["ingot.project.name"] == name {
+			if err := m.docker.RemoveContainer(aside, true); err != nil {
+				fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Couldn't remove %s, the project's previous container: %v\n", aside, err)
+			}
 		}
 	}
 }
