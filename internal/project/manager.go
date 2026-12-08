@@ -148,8 +148,14 @@ func (m *Manager) GetCurrentProject() (*Project, error) {
 
 	// Check if project is initialized
 	info, err := m.docker.InspectContainer(container)
-	if err == docker.ErrContainerNotFound && m.recoverPrevious(name, container) {
-		info, err = m.docker.InspectContainer(container)
+	if err == docker.ErrContainerNotFound {
+		recovered, recoverErr := m.recoverPrevious(name, container)
+		if recoverErr != nil {
+			return nil, recoverErr
+		}
+		if recovered {
+			info, err = m.docker.InspectContainer(container)
+		}
 	}
 	if err == nil && !labelled {
 		// The container named for this folder wasn't started from it.
@@ -572,7 +578,7 @@ func (m *Manager) Remove(force bool) error {
 		}
 	}
 
-	// No project configuration files to remove
+	m.removePrevious(project.Name, project.Container)
 
 	return nil
 }
@@ -754,12 +760,12 @@ func (m *Manager) List() ([]*Project, error) {
 	projects := make([]*Project, 0, len(containers))
 
 	for _, containerName := range containers {
-		if containerName == "" || IsPreviousContainer(containerName) {
+		if containerName == "" {
 			continue
 		}
 
 		info, err := m.docker.InspectContainer(containerName)
-		if err != nil {
+		if err != nil || IsPreviousContainer(containerName, info.Labels["ingot.project.name"]) {
 			continue
 		}
 
@@ -1301,9 +1307,14 @@ func hostUser() string {
 	return fmt.Sprintf("%s:%s", u.Uid, u.Gid)
 }
 
+// ContainerName is the name of a project's container.
+func ContainerName(projectName string) string {
+	return fmt.Sprintf("ingot_php_%s", projectName)
+}
+
 // getContainerName returns the container name for a project
 func (m *Manager) getContainerName(projectName string) string {
-	return fmt.Sprintf("ingot_php_%s", projectName)
+	return ContainerName(projectName)
 }
 
 // ValidatePHPVersion checks if a PHP version is valid

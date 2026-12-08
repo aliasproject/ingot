@@ -109,7 +109,7 @@ func TestReplaceSwapsARunningContainer(t *testing.T) {
 	if c == nil || c.Image != "new" || c.State != "running" || len(f.containers) != 1 {
 		t.Fatalf("want only the new container, running; got %+v", f.containers)
 	}
-	want := "rename ingot_php_shop ingot_php_shop.previous,stop ingot_php_shop.previous,create ingot_php_shop,remove ingot_php_shop.previous"
+	want := "stop ingot_php_shop,rename ingot_php_shop ingot_php_shop.previous,stop ingot_php_shop.previous,create ingot_php_shop,remove ingot_php_shop.previous"
 	if got := strings.Join(f.calls, ","); got != want {
 		t.Errorf("calls:\n got %s\nwant %s", got, want)
 	}
@@ -123,10 +123,8 @@ func TestReplaceLeavesAStoppedProjectStopped(t *testing.T) {
 	if c := f.containers["ingot_php_shop"]; c.Image != "new" || c.State != "stopped" {
 		t.Fatalf("want the new container, stopped; got %+v", c)
 	}
-	for _, call := range f.calls {
-		if call == "stop ingot_php_shop.previous" {
-			t.Error("stopped a container that wasn't running")
-		}
+	if f.calls[0] == "stop ingot_php_shop" {
+		t.Error("stopped a container that wasn't running")
 	}
 }
 
@@ -210,7 +208,47 @@ func TestReplaceWithNoOldContainerRemovesAFailedNewOne(t *testing.T) {
 }
 
 func TestIsPreviousContainer(t *testing.T) {
-	if !IsPreviousContainer(previousName("ingot_php_shop")) || IsPreviousContainer("ingot_php_shop") {
-		t.Error("IsPreviousContainer")
+	if !IsPreviousContainer("ingot_php_shop.previous", "shop") {
+		t.Error("shop's set-aside container not recognised")
+	}
+	// A project whose folder is called shop.previous is its own project.
+	if IsPreviousContainer("ingot_php_shop.previous", "shop.previous") || IsPreviousContainer("ingot_php_shop", "shop") {
+		t.Error("a project's own container taken for a set-aside one")
+	}
+}
+
+func TestSwapOverOnlyForAnAsideStoppedAMinuteAgo(t *testing.T) {
+	now := time.Now()
+	cases := []struct {
+		info docker.ContainerInfo
+		want bool
+	}{
+		{docker.ContainerInfo{State: "stopped", FinishedAt: now.Add(-2 * time.Minute)}, true},
+		{docker.ContainerInfo{State: "stopped", FinishedAt: now.Add(-5 * time.Second)}, false}, // a swap may be creating the new one
+		{docker.ContainerInfo{State: "running"}, false},
+		{docker.ContainerInfo{State: "stopped"}, false}, // no stop time
+	}
+	for i, c := range cases {
+		if got := swapOver(&c.info, now); got != c.want {
+			t.Errorf("case %d: swapOver = %v, want %v", i, got, c.want)
+		}
+	}
+}
+
+// Whatever the waker does between the stop and the rename, the container
+// set aside is a stopped one.
+func TestReplaceSetsAsideAStoppedContainer(t *testing.T) {
+	f := newFakeOps(container("ingot_php_shop", "shop", "old", true))
+	var asideState string
+	create := func() error {
+		asideState = f.containers["ingot_php_shop.previous"].State
+		f.containers["ingot_php_shop"] = container("ingot_php_shop", "shop", "new", true)
+		return nil
+	}
+	if err := replaceContainer(f, "ingot_php_shop", true, create); err != nil {
+		t.Fatal(err)
+	}
+	if asideState != "stopped" {
+		t.Fatalf("aside container was %q during the create", asideState)
 	}
 }
