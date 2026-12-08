@@ -92,7 +92,8 @@ type Project struct {
 	// AppPort, which every reader should use.
 	Port string
 
-	// Mount is how an app project's folder reaches its container, from the
+	// Mount is how an app's folder (or a Laravel for Rust app's, on its own
+	// image) reaches its container, from the
 	// ingot.project.mount label (`ingot mount`): MountNone, MountWorkdir or
 	// an absolute path. Empty means DefaultMountPath; see MountSetting,
 	// which every reader should use.

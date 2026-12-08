@@ -773,7 +773,7 @@ func (h *Handler) handleStart(args ...string) error {
 			// A Laravel for Rust app's own image is usually a release build
 			// with its binary in the WORKDIR: mounting the folder over it
 			// would hide the binary.
-			if proj.Runtime == project.RuntimeLaravelRust && imageChoice.ImageType == "custom" {
+			if project.ChoosesMount(proj.Runtime, imageChoice.ImageType) {
 				imageChoice.Mount = promptForMount(imageChoice.ImageSource == "pull")
 			}
 		}
@@ -1040,7 +1040,8 @@ func (h *Handler) chooseAppImage(proj *project.Project) (project.ImageChoice, er
 	return choice, nil
 }
 
-// promptForMount asks how an app's code reaches its container. A
+// promptForMount asks how an app's code (or a Laravel for Rust app's, on
+// its own image) reaches its container. A
 // Dockerfile is usually the app's build, so running what it built comes
 // first; a pulled image is more often a stock runtime (node, golang) that
 // needs the code mounted.
@@ -1160,7 +1161,7 @@ func (h *Handler) handleImage(args []string) error {
 		}
 		imageChoice.Port = promptForPort(exposed)
 	}
-	if proj.IsApp() || (proj.Runtime == project.RuntimeLaravelRust && imageChoice.ImageType == "custom") {
+	if project.ChoosesMount(proj.Runtime, imageChoice.ImageType) {
 		// The new image may need the code mounted where the old one
 		// didn't, or the other way round.
 		imageChoice.Mount = promptForMount(imageChoice.ImageSource == "pull")
@@ -1925,7 +1926,7 @@ func (h *Handler) showStatus() error {
 		fmt.Printf("\n" + utils.Colorize("[DIRECTORY]", utils.ColorCyan) + " Current Project:\n")
 		fmt.Printf("  Name: %s\n", project.Name)
 		fmt.Printf("  Runtime: %s\n", project.RuntimeName())
-		if project.IsApp() {
+		if project.ChoosesMount() {
 			fmt.Printf("  Code: %s\n", project.DescribeMount())
 		}
 		asleep := h.projectAsleep(project.Name, project.Status)
@@ -1958,7 +1959,7 @@ func (h *Handler) showProjectStatus(project *project.Project) error {
 
 	fmt.Printf("Project: %s\n", status.Name)
 	fmt.Printf("Runtime: %s\n", project.RuntimeName())
-	if project.IsApp() {
+	if project.ChoosesMount() {
 		fmt.Printf("Code: %s\n", project.DescribeMount())
 	}
 	fmt.Printf("Status: %s\n", utils.FormatStatus(status.State))
@@ -2044,7 +2045,7 @@ COMMANDS:
 
   Apps (any language, from a Dockerfile or image):
     port [port]        Show or change the port the app listens on
-    mount [setting]    Show or change how the app gets its code: none,
+    mount [setting]    Show or change how an app (or a Laravel for Rust app on its own image) gets its code: none,
                         workdir, or an absolute path
 
   PHP projects:

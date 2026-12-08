@@ -102,3 +102,18 @@ func TestLaravelRustOnItsOwnImageChoosesTheMount(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultEnvForLaravelRustOnItsOwnImage(t *testing.T) {
+	mounted := &Project{Name: "gps", Runtime: RuntimeLaravelRust, ImageType: "custom", Mount: MountWorkdir}
+	if env := defaultEnv(mounted); env["HOME"] != "/tmp" || env["APP_URL"] != "https://gps.test" {
+		t.Errorf("own image, folder mounted: %v; want HOME=/tmp and APP_URL", env)
+	}
+	asBuilt := &Project{Name: "gps", Runtime: RuntimeLaravelRust, ImageType: "custom", Mount: MountNone}
+	if env := defaultEnv(asBuilt); env["HOME"] != "" || env["APP_URL"] != "https://gps.test" {
+		t.Errorf("own image, as built: %v; want APP_URL only (the image's own user)", env)
+	}
+	dev := &Project{Name: "gps", Runtime: RuntimeLaravelRust, ImageType: "prebuilt"}
+	if env := defaultEnv(dev); env["HOME"] != "" || env["APP_URL"] != "https://gps.test" {
+		t.Errorf("dev image: %v; want APP_URL only", env)
+	}
+}

@@ -55,7 +55,13 @@ func ValidateMount(setting string) error {
 // which a mount at /app would hide). PHP and the Laravel for Rust dev image
 // always expect the project at DefaultMountPath.
 func (p *Project) ChoosesMount() bool {
-	return p.IsApp() || (p.Runtime == RuntimeLaravelRust && p.ImageType == "custom")
+	return ChoosesMount(p.Runtime, p.ImageType)
+}
+
+// ChoosesMount is Project.ChoosesMount for a runtime and image type, for
+// deciding whether to ask before the project has them.
+func ChoosesMount(runtime, imageType string) bool {
+	return runtime == RuntimeApp || (runtime == RuntimeLaravelRust && imageType == "custom")
 }
 
 // MountSetting is the project's mount setting as stored: only a project
@@ -132,7 +138,8 @@ func (m *Manager) imageWorkdir(image string) (string, error) {
 	return strings.TrimSpace(out), nil
 }
 
-// ChangeMount sets how an app project's folder reaches its container and
+// ChangeMount sets how a project's folder reaches its container (only one
+// that ChoosesMount) and
 // recreates the container, keeping it running or stopped as it was.
 func (m *Manager) ChangeMount(setting string) error {
 	project, err := m.GetCurrentProject()
@@ -142,8 +149,8 @@ func (m *Manager) ChangeMount(setting string) error {
 	if project.Status == "not initialized" {
 		return fmt.Errorf("project not initialized")
 	}
-	if !project.IsApp() {
-		return fmt.Errorf("'%s' is %s, whose image expects the project at %s", project.Name, project.Kind(), DefaultMountPath)
+	if !project.ChoosesMount() {
+		return fmt.Errorf("'%s' is %s on its prebuilt image, which expects the project at %s", project.Name, project.Kind(), DefaultMountPath)
 	}
 	if err := ValidateMount(setting); err != nil {
 		return err

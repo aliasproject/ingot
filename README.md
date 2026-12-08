@@ -324,8 +324,9 @@ changes it later:
   HOME=/home/node` uses it.
 - `ingot mount /src`: the same, at a path you choose.
 
-A Dockerfile build defaults to `none` and a pulled image to `workdir`. PHP
-and Laravel for Rust projects are always mounted at `/app`, which their
+A Dockerfile build defaults to `none` and a pulled image to `workdir`. A
+Laravel for Rust app on its own image chooses the same way. PHP projects and
+the Laravel for Rust dev image are always mounted at `/app`, which their
 images expect.
 
 ### Apps you run yourself (`ingot link`)
@@ -379,7 +380,7 @@ way to update a running container's environment in place, and neither does
 production). A stopped project stays stopped.
 
 Ingot deliberately does **not** read your project's `.env`. The project
-directory is bind-mounted (except in an app set to `ingot mount none`), so a framework that reads `.env` itself (Laravel,
+directory is bind-mounted (except in a project set to `ingot mount none`), so a framework that reads `.env` itself (Laravel,
 for example) already sees every edit instantly with no restart. Injecting
 those same keys as real env vars would only shadow the file with a stale
 copy.

@@ -8,7 +8,8 @@ import (
 	"github.com/aliasproject/ingot/internal/utils"
 )
 
-// handleMount shows or changes how an app project's code reaches its
+// handleMount shows or changes how a project's code reaches its container,
+// for an app or a Laravel for Rust app on its own image (project.ChoosesMount). Its
 // container:
 //
 //	ingot mount           show it
