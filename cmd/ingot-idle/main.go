@@ -54,7 +54,13 @@ func main() {
 		Handler: &idle.Waker{
 			Engine:      engine,
 			WakeTimeout: duration(logger, "INGOT_IDLE_WAKE_TIMEOUT", 60*time.Second),
-			Log:         logger,
+			// A Laravel for Rust app compiles before it listens: minutes
+			// after a pull or a dependency bump (ALI-2449).
+			CompileTimeout: duration(logger, "INGOT_IDLE_COMPILE_TIMEOUT", 20*time.Minute),
+			// Most projects wake in under a second; past this, the browser
+			// gets a "Starting" page that reloads itself.
+			HoldFor: 15 * time.Second,
+			Log:     logger,
 		},
 		ReadHeaderTimeout: 10 * time.Second,
 	}

@@ -349,3 +349,91 @@ func TestUnlabelledContainerIsNotSentToIngotLs(t *testing.T) {
 		t.Errorf("status %d, starts %d: want a 404 naming ingot_php_shop with no command", rw.Code, f.starts)
 	}
 }
+
+// readyAfter makes the fake server accept connections once ready is set,
+// like a project that compiles before it listens.
+func readyAfter(f *fakeEngine, ready *atomic.Bool) func(context.Context, string) bool {
+	running := readyWhenRunning(f)
+	return func(ctx context.Context, name string) bool {
+		return ready.Load() && running(ctx, name)
+	}
+}
+
+func TestSlowWakeAnswersWithAStartingPageThenRedirects(t *testing.T) {
+	c := shop(false)
+	c.Runtime = "laravel-rust"
+	f := newFakeEngine(c)
+	var ready atomic.Bool
+	w := &Waker{Engine: f, Ready: readyAfter(f, &ready), WakeTimeout: time.Second,
+		CompileTimeout: 10 * time.Second, HoldFor: 50 * time.Millisecond, Log: discard}
+
+	rw := httptest.NewRecorder()
+	w.ServeHTTP(rw, wakeRequest(http.MethodGet, "/dashboard", "shop"))
+	if rw.Code != http.StatusServiceUnavailable || rw.Header().Get(StartingHeader) != "1" {
+		t.Fatalf("status = %d, %s = %q; want 503 and the starting header", rw.Code, StartingHeader, rw.Header().Get(StartingHeader))
+	}
+	body := rw.Body.String()
+	for _, want := range []string{"Starting shop", "compiles before it starts", "X-Ingot-Starting", "<noscript>"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("starting page lacks %q", want)
+		}
+	}
+	if f.startCount() != 1 {
+		t.Fatalf("starts = %d, want 1 (the wake carries on after the page)", f.startCount())
+	}
+
+	// The page checks again while the build runs: the same wake, no new start.
+	rw = httptest.NewRecorder()
+	w.ServeHTTP(rw, wakeRequest(http.MethodGet, "/dashboard", "shop"))
+	if rw.Code != http.StatusServiceUnavailable || f.startCount() != 1 {
+		t.Fatalf("second check: status = %d, starts = %d; want 503 and still 1 start", rw.Code, f.startCount())
+	}
+
+	// Past WakeTimeout, a compiling project is still waking, not failed.
+	time.Sleep(1100 * time.Millisecond)
+	ready.Store(true)
+	rw = httptest.NewRecorder()
+	w.ServeHTTP(rw, wakeRequest(http.MethodGet, "/dashboard", "shop"))
+	if rw.Code != http.StatusTemporaryRedirect {
+		t.Fatalf("once it listens: status = %d, want 307", rw.Code)
+	}
+
+	// A request Caddy failed just before the app listened arrives after
+	// the wake finished. The container started an hour ago (shop), but it
+	// only just woke, so it's retried rather than called unresponsive.
+	rw = httptest.NewRecorder()
+	w.ServeHTTP(rw, wakeRequest(http.MethodGet, "/dashboard", "shop"))
+	if rw.Code != http.StatusTemporaryRedirect {
+		t.Fatalf("just after the wake: status = %d, want 307", rw.Code)
+	}
+}
+
+func TestOnlyCompilingProjectsGetTheCompileTimeout(t *testing.T) {
+	for _, runtime := range []string{"", "app", "laravel-rust"} {
+		c := &Container{Runtime: runtime}
+		w := &Waker{WakeTimeout: time.Minute, CompileTimeout: 20 * time.Minute}
+		want := time.Minute
+		if runtime == "laravel-rust" {
+			want = 20 * time.Minute
+		}
+		if got := w.wakeTimeout(c); got != want {
+			t.Errorf("runtime %q: wakeTimeout = %s, want %s", runtime, got, want)
+		}
+	}
+	// A compile timeout shorter than the wake timeout never shortens a wake.
+	w := &Waker{WakeTimeout: time.Minute, CompileTimeout: time.Second}
+	if got := w.wakeTimeout(&Container{Runtime: "laravel-rust"}); got != time.Minute {
+		t.Errorf("short compile timeout: wakeTimeout = %s, want 1m", got)
+	}
+}
+
+func TestQuickWakeStillRedirectsWithoutTheStartingPage(t *testing.T) {
+	f := newFakeEngine(shop(false))
+	w := newWaker(f)
+	w.HoldFor = 5 * time.Second
+	rw := httptest.NewRecorder()
+	w.ServeHTTP(rw, wakeRequest(http.MethodGet, "/", "shop"))
+	if rw.Code != http.StatusTemporaryRedirect {
+		t.Fatalf("status = %d, want 307", rw.Code)
+	}
+}

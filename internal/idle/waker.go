@@ -31,12 +31,24 @@ type Waker struct {
 	// Ready reports whether the project's server accepts connections yet.
 	// Defaults to dialing the container on its port (PortLabel, else 80) on
 	// the shared network.
-	Ready       func(ctx context.Context, container string) bool
+	Ready func(ctx context.Context, container string) bool
+	// WakeTimeout is how long a project gets to accept connections after
+	// it's started.
 	WakeTimeout time.Duration
-	Log         *log.Logger
+	// CompileTimeout replaces WakeTimeout for projects that compile before
+	// they listen (Compiles), when it's longer.
+	CompileTimeout time.Duration
+	// HoldFor is how long a request waits for its project to wake before
+	// it's answered with a "Starting" page that reloads it once the project
+	// is up. Zero holds it for the whole wake.
+	HoldFor time.Duration
+	Log     *log.Logger
 
 	mu    sync.Mutex
 	waits map[string]*wake
+	// woke records when each container's last wake finished: a project
+	// that compiled for minutes started long ago but only just listened.
+	woke map[string]time.Time
 }
 
 // recentStart is how long after a container starts a failed request is still
@@ -54,6 +66,26 @@ type wake struct {
 }
 
 var errNotReady = errors.New("didn't accept connections in time")
+
+// StartingHeader marks the "Starting" page, so the page's script can tell it
+// from the app's own response when it checks again.
+const StartingHeader = "X-Ingot-Starting"
+
+// Compiles reports whether a project builds itself before its server
+// listens, so a wake can take minutes rather than seconds. A Laravel for
+// Rust dev container runs `laravel dev`, which compiles first (the runtime
+// is project.RuntimeLaravelRust; this package can't import project).
+func (c *Container) Compiles() bool {
+	return c.Runtime == "laravel-rust"
+}
+
+// wakeTimeout is how long c gets to accept connections after it's started.
+func (w *Waker) wakeTimeout(c *Container) time.Duration {
+	if c.Compiles() && w.CompileTimeout > w.WakeTimeout {
+		return w.CompileTimeout
+	}
+	return w.WakeTimeout
+}
 
 func (w *Waker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/healthz" && r.Header.Get(ProjectHeader) == "" {
@@ -100,7 +132,24 @@ func (w *Waker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 
 	switch {
 	case w.inProgress(c.ID) != nil || !c.Running || !w.ready(ctx, c):
-		if err := w.wakeOnce(c); err != nil {
+		wk := w.wakeFor(c)
+		var hold <-chan time.Time
+		if w.HoldFor > 0 {
+			t := time.NewTimer(w.HoldFor)
+			defer t.Stop()
+			hold = t.C
+		}
+		select {
+		case <-wk.done:
+		case <-hold:
+			// Still starting (compiling, say): answer now rather than
+			// hold the browser for minutes. The wake carries on.
+			w.starting(rw, c)
+			return
+		case <-ctx.Done():
+			return
+		}
+		if err := wk.err; err != nil {
 			w.Log.Printf("waking %s: %v", project, err)
 			// As above, the engine's error stays in the log.
 			// Only start's own wait for the server returns errNotReady. A
@@ -124,7 +173,7 @@ func (w *Waker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
-	case !c.StartedWithin(recentStart, time.Now()):
+	case !c.StartedWithin(recentStart, time.Now()) && !w.wokeWithin(c.ID, recentStart):
 		// Caddy failed to reach a container that has been up and listening
 		// for a while, so starting it again won't help - and redirecting
 		// would loop.
@@ -156,35 +205,67 @@ func (w *Waker) inProgress(id string) *wake {
 	return w.waits[id]
 }
 
-func (w *Waker) wakeOnce(c *Container) error {
+// wakeFor returns c's wake in progress, starting one if there's none. The
+// wake runs detached from any request: if the browser gives up, the
+// container still finishes starting for the next attempt.
+func (w *Waker) wakeFor(c *Container) *wake {
 	w.mu.Lock()
+	defer w.mu.Unlock()
 	if w.waits == nil {
 		w.waits = make(map[string]*wake)
 	}
 	if wk, ok := w.waits[c.ID]; ok {
-		w.mu.Unlock()
-		<-wk.done
-		return wk.err
+		return wk
 	}
 	wk := &wake{done: make(chan struct{})}
 	w.waits[c.ID] = wk
-	w.mu.Unlock()
 
-	// Detached from the request: if the browser gives up, the container
-	// should still finish starting for the next attempt.
-	ctx, cancel := context.WithTimeout(context.Background(), w.WakeTimeout)
-	defer cancel()
-	start := time.Now()
-	wk.err = w.start(ctx, c)
-	if wk.err == nil {
-		w.Log.Printf("woke %s in %s", c.Project, time.Since(start).Round(time.Millisecond))
-	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), w.wakeTimeout(c))
+		defer cancel()
+		start := time.Now()
+		wk.err = w.start(ctx, c)
+		if wk.err == nil {
+			w.Log.Printf("woke %s in %s", c.Project, time.Since(start).Round(time.Millisecond))
+		}
 
+		w.mu.Lock()
+		delete(w.waits, c.ID)
+		if wk.err == nil {
+			if w.woke == nil {
+				w.woke = make(map[string]time.Time)
+			}
+			w.woke[c.ID] = time.Now()
+		}
+		w.mu.Unlock()
+		close(wk.done)
+	}()
+	return wk
+}
+
+// wokeWithin reports whether a wake of container id finished less than d ago.
+func (w *Waker) wokeWithin(id string, d time.Duration) bool {
 	w.mu.Lock()
-	delete(w.waits, c.ID)
-	w.mu.Unlock()
-	close(wk.done)
-	return wk.err
+	defer w.mu.Unlock()
+	at, ok := w.woke[id]
+	if ok && time.Since(at) >= d {
+		delete(w.woke, id) // old news; keeps the map small
+		ok = false
+	}
+	return ok
+}
+
+// starting answers a request whose project is still waking with a page
+// that says so and reloads itself once the project answers.
+func (w *Waker) starting(rw http.ResponseWriter, c *Container) {
+	detail := fmt.Sprintf("%s is starting. This page reloads when it's ready.", c.Project)
+	if c.Compiles() {
+		detail = fmt.Sprintf("%s compiles before it starts, which can take a few minutes after a pull or a dependency change. This page reloads when it's ready. To follow the build, run this in the project's folder:", c.Project)
+	}
+	rw.Header().Set(StartingHeader, "1")
+	rw.Header().Set("Retry-After", "2")
+	w.page(rw, pageData{Status: http.StatusServiceUnavailable, Title: "Starting " + c.Project, Project: c.Project,
+		Command: "ingot logs", Detail: detail, Starting: true})
 }
 
 func (w *Waker) start(ctx context.Context, c *Container) error {
@@ -257,6 +338,9 @@ type pageData struct {
 	Detail  string
 	Project string
 	Command string
+	// Starting makes the page check the same URL every few seconds and
+	// reload once the project answers (see starting).
+	Starting bool
 }
 
 func (w *Waker) page(rw http.ResponseWriter, d pageData) {

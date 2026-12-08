@@ -282,6 +282,10 @@
             </div>
             <p class="sr-only" id="copy-status" role="status" aria-live="polite"></p>
 {{- end}}
+{{- if .Starting}}
+
+            <noscript><p class="hint">Reload this page to check again.</p></noscript>
+{{- end}}
 
             <p class="hint">
                 Something else wrong? <code>ingot doctor</code> checks your
@@ -357,5 +361,31 @@
                 });
             })();
         </script>
+{{- if .Starting}}
+
+        <script>
+            // The project is still starting. Ask for the same URL every
+            // two seconds; while the waker still answers with this page
+            // (X-Ingot-Starting), wait, and once anything else answers,
+            // reload to show it.
+            (function () {
+                function check() {
+                    fetch(location.href, { cache: "no-store", credentials: "same-origin" }).then(
+                        function (response) {
+                            if (response.headers.get("X-Ingot-Starting")) {
+                                setTimeout(check, 2000);
+                            } else {
+                                location.reload();
+                            }
+                        },
+                        function () {
+                            setTimeout(check, 3000);
+                        }
+                    );
+                }
+                setTimeout(check, 2000);
+            })();
+        </script>
+{{- end}}
     </body>
 </html>
