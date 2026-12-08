@@ -1,6 +1,10 @@
 package project
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestValidateProjectName(t *testing.T) {
 	for _, ok := range []string{"gps", "my-app", "a", "app2"} {
@@ -50,22 +54,43 @@ func TestResolveProjectName(t *testing.T) {
 }
 
 func TestOtherFolder(t *testing.T) {
-	exists := func(p string) bool { return p == "/repo/server" || p == "/other/gps" }
+	root := t.TempDir()
+	server := filepath.Join(root, "repo", "server")
+	other := filepath.Join(root, "other", "server")
+	link := filepath.Join(root, "link")
+	for _, d := range []string{server, other} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(server, link); err != nil {
+		t.Fatal(err)
+	}
+	// Under a file, so stat fails with ENOTDIR rather than "doesn't exist":
+	// a folder that can't be checked.
+	file := filepath.Join(root, "file")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	unreadable := filepath.Join(file, "server")
+
 	cases := []struct {
 		name         string
 		started, cwd string
 		explicit     bool
 		want         string
 	}{
-		{"this folder's own container", "/other/gps", "/other/gps", false, ""},
-		{"another live folder's, by folder name", "/repo/server", "/other/server", false, "/repo/server"},
-		{"another live folder's, by --name", "/repo/server", "/other/x", true, "/repo/server"},
-		{"started from a folder since moved", "/gone/server", "/repo2/server", false, ""},
-		{"no path label, folder name", "", "/repo/shop", false, ""},
-		{"no path label, --name", "", "/repo/server", true, "another folder"},
+		{"this folder's own container", server, server, false, ""},
+		{"another live folder's, by folder name", server, other, false, server},
+		{"another live folder's, by --name", server, other, true, server},
+		{"the same folder through a symlink", link, server, false, ""},
+		{"started from a folder since moved", filepath.Join(root, "gone", "server"), other, false, ""},
+		{"started from a folder that can't be checked", unreadable, other, false, unreadable},
+		{"no path label, folder name", "", other, false, ""},
+		{"no path label, --name", "", other, true, "another folder"},
 	}
 	for _, c := range cases {
-		if got := otherFolder(c.started, c.cwd, c.explicit, exists); got != c.want {
+		if got := otherFolder(c.started, c.cwd, c.explicit); got != c.want {
 			t.Errorf("%s: otherFolder = %q, want %q", c.name, got, c.want)
 		}
 	}

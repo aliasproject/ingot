@@ -1,7 +1,9 @@
 package project
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -91,11 +93,13 @@ func resolveProjectName(found string, labelled bool, requested string) (string, 
 
 // otherFolder says whose project a container named for this folder's project
 // is, when it isn't this folder's (cwd): the folder it was started from, or
-// "" if it's fine to use. A container started from a folder that no longer
-// exists is treated as this folder's, moved or renamed. One with no path
-// label predates the label; it's this folder's unless --name chose it
-// (explicit), in which case it can't be told apart from another folder's.
-func otherFolder(started, cwd string, explicit bool, exists func(string) bool) string {
+// "" if it's fine to use. The same folder reached by another path (a
+// symlink) is this folder. A container started from a folder that no longer
+// exists is treated as this folder's, moved or renamed; one that can't be
+// checked (an offline mount, say) is not. One with no path label predates
+// the label; it's this folder's unless --name chose it (explicit), in which
+// case it can't be told apart from another folder's.
+func otherFolder(started, cwd string, explicit bool) string {
 	switch {
 	case started == cwd:
 		return ""
@@ -104,13 +108,15 @@ func otherFolder(started, cwd string, explicit bool, exists func(string) bool) s
 			return "another folder"
 		}
 		return ""
-	case exists(started):
-		return started
 	}
-	return ""
-}
-
-func folderExists(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && info.IsDir()
+	there, err := os.Stat(started)
+	if errors.Is(err, fs.ErrNotExist) {
+		return ""
+	}
+	if err == nil {
+		if here, err := os.Stat(cwd); err == nil && os.SameFile(there, here) {
+			return ""
+		}
+	}
+	return started
 }
