@@ -237,19 +237,24 @@ func runtimeEnv(project *Project) map[string]string {
 // wrong under Ingot. Unlike most keys (see Project.Env), this one is worth
 // shadowing .env for, because only Ingot knows the project's address.
 //
-// An app with its folder mounted runs as the host user (see
+// A project that chooses its mount (an app, or Laravel for Rust on its own
+// image) and has its folder mounted runs as the host user (see
 // createContainer), which a stock image (golang, node) has no passwd entry
 // for, so Docker leaves HOME as "/", where that user can't write: go's
 // build cache and npm's cache would fail. HOME=/tmp gives them somewhere
 // writable.
 func defaultEnv(project *Project) map[string]string {
-	if project.IsApp() && project.runsAsHostUser() {
-		return map[string]string{"HOME": "/tmp"}
+	env := map[string]string{}
+	if project.ChoosesMount() && project.runsAsHostUser() {
+		env["HOME"] = "/tmp"
 	}
 	if project.Runtime == RuntimeLaravelRust {
-		return map[string]string{"APP_URL": fmt.Sprintf("https://%s.test", project.Name)}
+		env["APP_URL"] = fmt.Sprintf("https://%s.test", project.Name)
 	}
-	return nil
+	if len(env) == 0 {
+		return nil
+	}
+	return env
 }
 
 // containerEnv is the project container's environment: Ingot's defaults,

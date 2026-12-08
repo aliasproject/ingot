@@ -8,8 +8,9 @@ import (
 	"github.com/aliasproject/ingot/internal/utils"
 )
 
-// handleMount shows or changes how an app project's code reaches its
-// container:
+// handleMount shows or changes how a project's code reaches its container,
+// for an app or a Laravel for Rust app on its own image
+// (project.ChoosesMount):
 //
 //	ingot mount           show it
 //	ingot mount none      run what the image built
@@ -32,7 +33,7 @@ func (h *Handler) handleMount(args []string) error {
 	}
 
 	setting := strings.TrimSpace(args[0])
-	if !proj.IsApp() {
+	if !proj.ChoosesMount() {
 		return fmt.Errorf("'%s' is %s, whose image expects the project at %s", proj.Name, proj.Kind(), project.DefaultMountPath)
 	}
 	if err := project.ValidateMount(setting); err != nil {

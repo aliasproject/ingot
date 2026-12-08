@@ -6,7 +6,8 @@ import (
 	"strings"
 )
 
-// How an app project's folder reaches its container, stored in the
+// How a project's folder reaches its container, for one that ChoosesMount
+// (an app, or a Laravel for Rust app on its own image), stored in the
 // ingot.project.mount label:
 //   - MountNone: no bind mount at all. The container runs exactly what its
 //     image built (a compiled binary, installed node_modules), so code
@@ -15,8 +16,8 @@ import (
 //     a dev server (air, nodemon, cargo watch) runs and reloads on edits.
 //   - an absolute path: the folder is bind-mounted there.
 //
-// A missing label means DefaultMountPath, which is what PHP, Laravel for
-// Rust and every project created before this setting existed use.
+// A missing label means DefaultMountPath, which is what PHP, the Laravel for
+// Rust dev image and every project created before this setting existed use.
 const (
 	MountNone        = "none"
 	MountWorkdir     = "workdir"
@@ -49,19 +50,36 @@ func ValidateMount(setting string) error {
 	return nil
 }
 
-// MountSetting is the project's mount setting as stored: only an app
-// chooses one, so the others always get DefaultMountPath.
+// ChoosesMount reports whether the project chooses how its folder reaches
+// the container: an app, or a Laravel for Rust app on its own image (its
+// Dockerfile is usually a release build whose binary sits in the WORKDIR,
+// which a mount at /app would hide). PHP and the Laravel for Rust dev image
+// always expect the project at DefaultMountPath.
+func (p *Project) ChoosesMount() bool {
+	return ChoosesMount(p.Runtime, p.ImageType)
+}
+
+// ChoosesMount is Project.ChoosesMount for a runtime and image type, for
+// deciding whether to ask before the project has them.
+func ChoosesMount(runtime, imageType string) bool {
+	return runtime == RuntimeApp || (runtime == RuntimeLaravelRust && imageType == "custom")
+}
+
+// MountSetting is the project's mount setting as stored: only a project
+// that chooses one has it, so the others always get DefaultMountPath.
 func (p *Project) MountSetting() string {
-	if p.IsApp() && p.Mount != "" {
+	if p.ChoosesMount() && p.Mount != "" {
 		return p.Mount
 	}
 	return DefaultMountPath
 }
 
 // mountLabelValue is what createContainer stores in the mount label: empty
-// for anything but an app, so those keep reading as DefaultMountPath.
+// for a project that doesn't choose one, so it keeps reading as
+// DefaultMountPath (including a Laravel for Rust app moved back to the dev
+// image).
 func mountLabelValue(p *Project) string {
-	if !p.IsApp() {
+	if !p.ChoosesMount() {
 		return ""
 	}
 	return p.Mount
@@ -121,8 +139,9 @@ func (m *Manager) imageWorkdir(image string) (string, error) {
 	return strings.TrimSpace(out), nil
 }
 
-// ChangeMount sets how an app project's folder reaches its container and
-// recreates the container, keeping it running or stopped as it was.
+// ChangeMount sets how a project's folder reaches its container (only one
+// that ChoosesMount) and recreates the container, keeping it running or
+// stopped as it was.
 func (m *Manager) ChangeMount(setting string) error {
 	project, err := m.GetCurrentProject()
 	if err != nil {
@@ -131,7 +150,7 @@ func (m *Manager) ChangeMount(setting string) error {
 	if project.Status == "not initialized" {
 		return fmt.Errorf("project not initialized")
 	}
-	if !project.IsApp() {
+	if !project.ChoosesMount() {
 		return fmt.Errorf("'%s' is %s, whose image expects the project at %s", project.Name, project.Kind(), DefaultMountPath)
 	}
 	if err := ValidateMount(setting); err != nil {

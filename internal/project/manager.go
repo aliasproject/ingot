@@ -92,7 +92,8 @@ type Project struct {
 	// AppPort, which every reader should use.
 	Port string
 
-	// Mount is how an app project's folder reaches its container, from the
+	// Mount is how an app's folder (or a Laravel for Rust app's, on its own
+	// image) reaches its container, from the
 	// ingot.project.mount label (`ingot mount`): MountNone, MountWorkdir or
 	// an absolute path. Empty means DefaultMountPath; see MountSetting,
 	// which every reader should use.
@@ -1258,7 +1259,8 @@ func (m *Manager) createContainer(project *Project) error {
 	envVars := containerEnv(project)
 
 	// The project folder is bind-mounted where the image expects it: /app
-	// for PHP and Laravel for Rust, and for an app wherever its mount
+	// for PHP and the Laravel for Rust dev image, and for an app (or Laravel
+	// for Rust on its own image) wherever its mount
 	// setting says, or nowhere, so a Dockerfile that builds into /app isn't
 	// hidden by the mount. Only a container with the folder mounted runs as
 	// the host user (see hostUIDRootGroup); without one it runs as the user

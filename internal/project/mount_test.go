@@ -30,7 +30,7 @@ func TestMountTarget(t *testing.T) {
 	}
 }
 
-func TestMountSettingOnlyForApps(t *testing.T) {
+func TestMountSettingOnlyForProjectsThatChooseIt(t *testing.T) {
 	app := &Project{Runtime: RuntimeApp, Mount: MountNone}
 	if app.MountSetting() != MountNone || mountLabelValue(app) != MountNone {
 		t.Errorf("app: setting %q, label %q, want none", app.MountSetting(), mountLabelValue(app))
@@ -78,5 +78,42 @@ func TestNormalizeMount(t *testing.T) {
 		if got := NormalizeMount(in); got != want {
 			t.Errorf("NormalizeMount(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestLaravelRustOnItsOwnImageChoosesTheMount(t *testing.T) {
+	cases := []struct {
+		name string
+		p    Project
+		want string
+	}{
+		{"PHP ignores a stored mount", Project{Runtime: RuntimePHP, Mount: MountNone}, DefaultMountPath},
+		{"Laravel for Rust dev image ignores it", Project{Runtime: RuntimeLaravelRust, ImageType: "prebuilt", Mount: MountNone}, DefaultMountPath},
+		{"Laravel for Rust on its Dockerfile keeps it", Project{Runtime: RuntimeLaravelRust, ImageType: "custom", Mount: MountNone}, MountNone},
+		{"Laravel for Rust on its Dockerfile, unset", Project{Runtime: RuntimeLaravelRust, ImageType: "custom"}, DefaultMountPath},
+		{"an app keeps it", Project{Runtime: RuntimeApp, ImageType: "custom", Mount: MountWorkdir}, MountWorkdir},
+	}
+	for _, c := range cases {
+		if got := c.p.MountSetting(); got != c.want {
+			t.Errorf("%s: MountSetting = %q, want %q", c.name, got, c.want)
+		}
+		if got, want := mountLabelValue(&c.p), map[bool]string{true: c.p.Mount, false: ""}[c.p.ChoosesMount()]; got != want {
+			t.Errorf("%s: label = %q, want %q", c.name, got, want)
+		}
+	}
+}
+
+func TestDefaultEnvForLaravelRustOnItsOwnImage(t *testing.T) {
+	mounted := &Project{Name: "gps", Runtime: RuntimeLaravelRust, ImageType: "custom", Mount: MountWorkdir}
+	if env := defaultEnv(mounted); env["HOME"] != "/tmp" || env["APP_URL"] != "https://gps.test" {
+		t.Errorf("own image, folder mounted: %v; want HOME=/tmp and APP_URL", env)
+	}
+	asBuilt := &Project{Name: "gps", Runtime: RuntimeLaravelRust, ImageType: "custom", Mount: MountNone}
+	if env := defaultEnv(asBuilt); env["HOME"] != "" || env["APP_URL"] != "https://gps.test" {
+		t.Errorf("own image, as built: %v; want APP_URL only (the image's own user)", env)
+	}
+	dev := &Project{Name: "gps", Runtime: RuntimeLaravelRust, ImageType: "prebuilt"}
+	if env := defaultEnv(dev); env["HOME"] != "" || env["APP_URL"] != "https://gps.test" {
+		t.Errorf("dev image: %v; want APP_URL only", env)
 	}
 }
