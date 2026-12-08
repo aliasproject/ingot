@@ -131,6 +131,8 @@ func (h *Handler) handleUnlink() error {
 	if err != nil {
 		return err
 	}
+	// A link is always named after its folder (`ingot start --name` is for
+	// containers), so this agrees with handleLink's GetCurrentProject.
 	name := filepath.Base(cwd)
 	l, err := h.ssl.ReadLink(name)
 	if errors.Is(err, ssl.ErrLinkUnreadable) {

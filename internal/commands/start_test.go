@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/aliasproject/ingot/internal/project"
@@ -95,6 +96,30 @@ func TestShownPHPVersion(t *testing.T) {
 	for _, tt := range tests {
 		if got := shownPHPVersion(tt.chosen, tt.stored, "8.4"); got != tt.want {
 			t.Errorf("shownPHPVersion(%q, %q) = %q, want %q", tt.chosen, tt.stored, got, tt.want)
+		}
+	}
+}
+
+func TestTakeNameFlag(t *testing.T) {
+	cases := []struct {
+		args     []string
+		name     string
+		rest     []string
+		wantsErr bool
+	}{
+		{[]string{"8.3"}, "", []string{"8.3"}, false},
+		{[]string{"--name", "gps"}, "gps", nil, false},
+		{[]string{"--name=gps", "8.3"}, "gps", []string{"8.3"}, false},
+		{[]string{"8.3", "--name", "gps"}, "gps", []string{"8.3"}, false},
+		{[]string{"--name", "a", "--name", "b"}, "b", nil, false},
+		{[]string{"--name"}, "", nil, true},
+		{[]string{"--name="}, "", nil, true},
+		{[]string{"--name", ""}, "", nil, true},
+	}
+	for _, c := range cases {
+		name, rest, err := takeNameFlag(c.args)
+		if (err != nil) != c.wantsErr || name != c.name || !reflect.DeepEqual(rest, c.rest) {
+			t.Errorf("takeNameFlag(%q) = %q, %q, %v; want %q, %q, error %v", c.args, name, rest, err, c.name, c.rest, c.wantsErr)
 		}
 	}
 }
