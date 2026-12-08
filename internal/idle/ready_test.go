@@ -7,11 +7,11 @@ import (
 )
 
 func TestReadyAddress(t *testing.T) {
-	if got := ReadyAddress(&Container{Name: "ingot_php_shop"}); got != "ingot_php_shop:80" {
-		t.Errorf("no port label: %q, want ingot_php_shop:80", got)
+	if got := ReadyAddress(&Container{Name: "ingot_project_shop"}); got != "ingot_project_shop:80" {
+		t.Errorf("no port label: %q, want ingot_project_shop:80", got)
 	}
-	if got := ReadyAddress(&Container{Name: "ingot_php_api", Port: "3000"}); got != "ingot_php_api:3000" {
-		t.Errorf("port label 3000: %q, want ingot_php_api:3000", got)
+	if got := ReadyAddress(&Container{Name: "ingot_project_api", Port: "3000"}); got != "ingot_project_api:3000" {
+		t.Errorf("port label 3000: %q, want ingot_project_api:3000", got)
 	}
 }
 

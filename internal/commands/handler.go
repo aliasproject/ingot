@@ -217,6 +217,16 @@ func (h *Handler) handleGlobalCommand(args []string) error {
 		return h.showServicesStatus()
 
 	case "refresh":
+		// Containers made by older versions are named ingot_php_<name>. Renamed
+		// before the proxy reloads, so it loads vhosts using the new names.
+		renamed, err := h.projects.RenameOldContainers()
+		if err != nil {
+			fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: %v. Project containers keep their old names, which still work.\n", err)
+		}
+		h.ssl.RepointVhosts(renamed)
+		if len(renamed) > 0 {
+			fmt.Printf(utils.Colorize("[INFO]", utils.ColorBlue)+" Renamed %d project container(s) from ingot_php_<name> to ingot_project_<name>\n", len(renamed))
+		}
 		refreshed, err := h.services.Refresh()
 		if err != nil {
 			return fmt.Errorf("failed to refresh the proxy's config: %w", err)
@@ -819,7 +829,7 @@ func (h *Handler) handleStart(args ...string) error {
 			return
 		}
 		fmt.Printf(utils.Colorize("[CLEANUP]", utils.ColorCyan)+" Cleaning up after failure: %s\n", reason)
-		containerName := fmt.Sprintf("ingot_php_%s", proj.Name)
+		containerName := proj.Container
 
 		// Try to stop the container first
 		if stopErr := h.docker.Run("stop", containerName); stopErr != nil {

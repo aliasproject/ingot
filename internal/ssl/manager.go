@@ -282,7 +282,7 @@ func (m *Manager) updateVhostToHTTP(projectName string) error {
 	}
 
 	httpVhostConfig := fmt.Sprintf(`http://%s.test {
-    reverse_proxy ingot_php_%s:%s {
+    reverse_proxy %s {
         header_up Host {host}
         header_up X-Real-IP {remote}
         header_up X-Forwarded-For {remote}
@@ -290,7 +290,7 @@ func (m *Manager) updateVhostToHTTP(projectName string) error {
     }
     `+ending+`%s
 }
-`, projectName, projectName, up.Port, Empty500Block(projectName, up.App), projectName)
+`, projectName, up.ContainerName(projectName)+":"+up.Port, Empty500Block(projectName, up.App), projectName)
 
 	// Write HTTP vhost configuration to volume
 	if err := m.docker.WriteFileToVolume("ingot_vhosts", projectName+".caddyfile", []byte(httpVhostConfig)); err != nil {
@@ -561,8 +561,12 @@ type Upstream struct {
 	// Ingot doesn't run it, so its vhosts can't wake it.
 	Linked bool
 	// Dial is the reverse_proxy target. Empty means the project's
-	// container, ingot_php_<project>:<Port>.
+	// container, <Container>:<Port>.
 	Dial string
+	// Container is the project container's name. Empty means the current
+	// name, ingot_project_<project>; a container not yet renamed from
+	// ingot_php_<project> keeps its old name until `global refresh`.
+	Container string
 }
 
 // Target is the reverse_proxy upstream for the project.
@@ -570,7 +574,15 @@ func (u Upstream) Target(project string) string {
 	if u.Dial != "" {
 		return u.Dial
 	}
-	return "ingot_php_" + project + ":" + u.Port
+	return u.ContainerName(project) + ":" + u.Port
+}
+
+// ContainerName is the name of the project's container.
+func (u Upstream) ContainerName(project string) string {
+	if u.Container != "" {
+		return u.Container
+	}
+	return idle.ContainerName(project)
 }
 
 // ShowsEmpty500Page reports whether the project's vhosts swap an empty 500
@@ -587,7 +599,14 @@ func (u Upstream) ShowsEmpty500Page() bool {
 // read the container is an error: guessing 80 would silently break an app
 // on another port.
 func (m *Manager) ProjectUpstream(projectName string) (Upstream, error) {
-	info, err := m.docker.InspectContainer("ingot_php_" + projectName)
+	var info *docker.ContainerInfo
+	var err error
+	var container string
+	for _, container = range idle.ContainerNames(projectName) {
+		if info, err = m.docker.InspectContainer(container); err != docker.ErrContainerNotFound {
+			break
+		}
+	}
 	if err == docker.ErrContainerNotFound {
 		link, err := m.ReadLink(projectName)
 		if err != nil {
@@ -602,6 +621,9 @@ func (m *Manager) ProjectUpstream(projectName string) (Upstream, error) {
 		return Upstream{}, fmt.Errorf("failed to read the project's port: %w", err)
 	}
 	up := Upstream{Port: info.Labels[idle.PortLabel], App: info.Labels[idle.RuntimeLabel] == "app"}
+	if container != idle.ContainerName(projectName) {
+		up.Container = container
+	}
 	if up.Port == "" {
 		up.Port = "80"
 	}
@@ -627,7 +649,7 @@ func caddyVhost(projectName, domain string, up Upstream, stopped bool) string {
 	return fmt.Sprintf(`%s {
     tls /etc/caddy/ssl/%s.crt /etc/caddy/ssl/%s.key
 
-    reverse_proxy ingot_php_%s:%s {
+    reverse_proxy %s {
         header_up Host {host}
         header_up X-Real-IP {remote}
         header_up X-Forwarded-For {remote}
@@ -636,7 +658,7 @@ func caddyVhost(projectName, domain string, up Upstream, stopped bool) string {
 
     `+ending+`%s
 }
-`, domain, domain, domain, projectName, up.Port, Empty500Block(projectName, up.App), projectName)
+`, domain, domain, domain, up.ContainerName(projectName)+":"+up.Port, Empty500Block(projectName, up.App), projectName)
 }
 
 // Each project vhost ends with exactly one of these lines; see the
@@ -715,11 +737,52 @@ func (m *Manager) RetargetPort(projectName, port string) error {
 	return nil
 }
 
+// RepointVhosts points the vhosts of projects whose containers were just
+// renamed (project.Manager.RenameOldContainers) at the new names: the
+// project's own vhost and its share vhost, which are the files named
+// <project>.*. The caller reloads Caddy. A vhost it can't rewrite is
+// reported, and `ingot start` in that project writes it again.
+func (m *Manager) RepointVhosts(projects []string) {
+	if len(projects) == 0 {
+		return
+	}
+	files, err := m.docker.ListVolumeFiles("ingot_vhosts", "*.caddyfile")
+	if err != nil {
+		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Couldn't list the vhosts to point them at the renamed containers (%v). Run 'ingot start' in each project.\n", err)
+		return
+	}
+	for _, project := range projects {
+		for _, file := range files {
+			if !strings.HasPrefix(file, project+".") {
+				continue
+			}
+			content, err := m.docker.ReadFileFromVolume("ingot_vhosts", file)
+			if err == nil {
+				if updated := RepointUpstream(content, project); updated != content {
+					err = m.docker.WriteFileToVolume("ingot_vhosts", file, []byte(updated))
+				}
+			}
+			if err != nil {
+				fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Couldn't point %s at %s (%v). Run 'ingot start' in that project.\n", file, idle.ContainerName(project), err)
+			}
+		}
+	}
+}
+
+// RepointUpstream changes a vhost's reverse_proxy upstream from the
+// project's old container name to its new one. The ":" after the name
+// means another project whose name starts with this one's can't match.
+func RepointUpstream(vhost, projectName string) string {
+	return strings.ReplaceAll(vhost,
+		"reverse_proxy "+idle.LegacyContainerName(projectName)+":",
+		"reverse_proxy "+idle.ContainerName(projectName)+":")
+}
+
 // RetargetUpstream rewrites the port of a project's reverse_proxy upstream
 // in a project or share vhost. The ":" right after the name means another
 // project whose name starts with this one's can't match.
 func RetargetUpstream(vhost, projectName, port string) string {
-	re := regexp.MustCompile(`(reverse_proxy ingot_php_` + regexp.QuoteMeta(projectName) + `):\d+(\s)`)
+	re := regexp.MustCompile(`(reverse_proxy (?:` + idle.ContainerPrefix + `|` + idle.LegacyContainerPrefix + `)` + regexp.QuoteMeta(projectName) + `):\d+(\s)`)
 	return re.ReplaceAllString(vhost, "${1}:"+port+"${2}")
 }
 

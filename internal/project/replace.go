@@ -13,7 +13,7 @@ import (
 )
 
 // previousSuffix names a project's old container while a new one replaces
-// it: ingot_php_shop.previous. A name given with --name can't hold a dot,
+// it: ingot_project_shop.previous. A name given with --name can't hold a dot,
 // and a container found under it is only touched if its project label
 // matches.
 const previousSuffix = ".previous"

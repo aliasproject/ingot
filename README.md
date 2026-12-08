@@ -381,7 +381,7 @@ production). A stopped project stays stopped.
 
 Every command that recreates a container (`rebuild`, `env`, `image`, `mount`,
 `port`, `php`, `root`, `idle`) builds or pulls the image first, then keeps
-the old container aside as `ingot_php_<name>.previous` until the new one has
+the old container aside as `ingot_project_<name>.previous` until the new one has
 started and kept running for two seconds. If the new one fails, it's removed,
 the old one is put back as it was, with its settings, and the error shows the
 new container's last log lines.

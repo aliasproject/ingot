@@ -113,7 +113,13 @@ func (w *Waker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
-	c, err := w.Engine.Inspect(ctx, "ingot_php_"+project)
+	var c *Container
+	var err error
+	for _, name := range ContainerNames(project) {
+		if c, err = w.Engine.Inspect(ctx, name); !errors.Is(err, ErrNotFound) {
+			break
+		}
+	}
 	if errors.Is(err, ErrNotFound) {
 		w.page(rw, pageData{Status: http.StatusNotFound, Title: "No project here", Project: project, Command: "ingot start",
 			Detail: fmt.Sprintf("There's no container for %s. Start it from the project's folder:", project)})
@@ -128,7 +134,7 @@ func (w *Waker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		if c.Project == "" {
 			// ingot ls lists only labelled containers, so it wouldn't show this one.
 			d.Command = ""
-			d.Detail = fmt.Sprintf("The container named ingot_php_%s wasn't created by Ingot, so Ingot won't start it. Rename or remove that container to use the name.", project)
+			d.Detail = fmt.Sprintf("The container named %s wasn't created by Ingot, so Ingot won't start it. Rename or remove that container to use the name.", c.Name)
 		}
 		w.page(rw, d)
 		return

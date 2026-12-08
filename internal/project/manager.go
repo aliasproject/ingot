@@ -144,13 +144,7 @@ func (m *Manager) GetCurrentProject() (*Project, error) {
 	if err != nil {
 		return nil, err
 	}
-	container := m.getContainerName(name)
-
-	// Check if project is initialized
-	info, err := m.docker.InspectContainer(container)
-	if err == docker.ErrContainerNotFound && m.recoverPrevious(name, container) {
-		info, err = m.docker.InspectContainer(container)
-	}
+	container, info, err := m.findContainer(name)
 	if err == nil && !labelled {
 		// The container named for this folder wasn't started from it.
 		if owner := otherFolder(info.Labels[pathLabel], cwd, name != found); owner != "" {
@@ -765,7 +759,7 @@ func (m *Manager) List() ([]*Project, error) {
 
 		name := info.Labels["ingot.project.name"]
 		if name == "" {
-			name = strings.TrimPrefix(containerName, "ingot_php_")
+			name = strings.TrimPrefix(strings.TrimPrefix(containerName, idle.ContainerPrefix), idle.LegacyContainerPrefix)
 		}
 
 		runtime := info.Labels[runtimeLabel]
@@ -847,6 +841,10 @@ func (m *Manager) StopAll() ([]string, error) {
 func (m *Manager) StartNamed(containerNames []string) ([]string, error) {
 	started := make([]string, 0, len(containerNames))
 	for _, name := range containerNames {
+		// Paused before `global refresh` renamed it.
+		if renamed := idle.ContainerPrefix + strings.TrimPrefix(name, idle.LegacyContainerPrefix); strings.HasPrefix(name, idle.LegacyContainerPrefix) && !m.docker.ContainerExists(name) && m.docker.ContainerExists(renamed) {
+			name = renamed
+		}
 		if err := m.docker.StartContainer(name); err != nil {
 			fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Failed to start project container '%s': %v\n", name, err)
 			continue
@@ -1301,9 +1299,26 @@ func hostUser() string {
 	return fmt.Sprintf("%s:%s", u.Uid, u.Gid)
 }
 
+// findContainer finds a project's container under its name, or under the
+// name older versions gave it (until `global refresh` renames it), putting
+// back one an interrupted replace left aside. With none, it returns the
+// name a new container gets and docker.ErrContainerNotFound.
+func (m *Manager) findContainer(name string) (string, *docker.ContainerInfo, error) {
+	for _, container := range idle.ContainerNames(name) {
+		info, err := m.docker.InspectContainer(container)
+		if err == docker.ErrContainerNotFound && m.recoverPrevious(name, container) {
+			info, err = m.docker.InspectContainer(container)
+		}
+		if err != docker.ErrContainerNotFound {
+			return container, info, err
+		}
+	}
+	return m.getContainerName(name), nil, docker.ErrContainerNotFound
+}
+
 // getContainerName returns the container name for a project
 func (m *Manager) getContainerName(projectName string) string {
-	return fmt.Sprintf("ingot_php_%s", projectName)
+	return idle.ContainerName(projectName)
 }
 
 // ValidatePHPVersion checks if a PHP version is valid

@@ -106,7 +106,7 @@ A project that keeps using CPU for 2 hours with no traffic at all is either
 running a long job or stuck. (An open but idle `ingot shell` keeps a project
 awake without counting as busy.) `ingot_idle` keeps it running
 either way, and logs a `busy-warning` line, which `ingot doctor` shows. Check
-it with `ingot logs` or `docker top ingot_php_<project>`.
+it with `ingot logs` or `docker top ingot_project_<project>`.
 
 ## When to turn it off
 
@@ -131,7 +131,7 @@ time it's shared.
 `ingot_idle` mounts the Docker socket so that it can read stats and start and
 stop containers. Mounting the socket gives a container root-equivalent access
 to the host. The service only ever starts a container named
-`ingot_php_<project>` that carries the matching `ingot.project.name` label.
+`ingot_project_<project>` that carries the matching `ingot.project.name` label.
 Its waker listens only on the internal `ingot_internal` network, with no port
 published to the host. Rootless Docker isn't supported yet: the socket path is
 fixed at `/var/run/docker.sock`, which Docker Desktop also provides on macOS

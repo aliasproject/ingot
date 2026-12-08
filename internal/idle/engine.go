@@ -25,6 +25,31 @@ const (
 	RuntimeLabel = "ingot.project.runtime"
 )
 
+// ContainerPrefix starts every project container's name:
+// ingot_project_<project>. Containers made by older versions are named
+// ingot_php_<project> (LegacyContainerPrefix) until `ingot global refresh`
+// renames them, so lookups by name try both (ContainerNames).
+const (
+	ContainerPrefix       = "ingot_project_"
+	LegacyContainerPrefix = "ingot_php_"
+)
+
+// ContainerName is the name of a project's container.
+func ContainerName(project string) string {
+	return ContainerPrefix + project
+}
+
+// LegacyContainerName is the name older versions gave a project's container.
+func LegacyContainerName(project string) string {
+	return LegacyContainerPrefix + project
+}
+
+// ContainerNames are the names a project's container may have, in the
+// order to look for them.
+func ContainerNames(project string) []string {
+	return []string{ContainerName(project), LegacyContainerName(project)}
+}
+
 // Container is the part of a container's state the service needs.
 type Container struct {
 	ID        string

@@ -17,7 +17,7 @@ A share is also ended automatically by `ingot stop`, `ingot remove`, `ingot paus
 
 ```
 browser ──https──▶ Cloudflare edge ──tunnel──▶ cloudflared container
-        ──http──▶ ingot_proxy (Caddy) ──▶ ingot_php_<project>:<port>
+        ──http──▶ ingot_proxy (Caddy) ──▶ ingot_project_<project>:<port>
 ```
 
 - `cloudflared` runs in a container on the `ingot_internal` network and forwards traffic to Caddy.

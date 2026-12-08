@@ -35,7 +35,7 @@ type Thresholds struct {
 	NetBytesPerMinute uint64
 }
 
-// DefaultThresholds are tuned against idle ingot_php_* containers, which use
+// DefaultThresholds are tuned against idle project containers, which use
 // about 0.1% of a core and a few hundred bytes of traffic an hour.
 var DefaultThresholds = Thresholds{
 	CPUFraction:       0.01,

@@ -9,7 +9,7 @@ import (
 
 func TestShareVhostImportsEmpty500InsideReverseProxy(t *testing.T) {
 	vhost := shareVhost("shop", "shop.example.com", ModeNamed, "", ssl.Upstream{Port: "80"})
-	proxy := strings.Index(vhost, "reverse_proxy ingot_php_shop:80 {")
+	proxy := strings.Index(vhost, "reverse_proxy ingot_project_shop:80 {")
 	imp := strings.Index(vhost, "        "+ssl.Empty500Import+"shop\n    }\n")
 	wake := strings.Index(vhost, "    import ingot_wake shop\n")
 	if proxy < 0 || imp < proxy || wake < imp {
@@ -27,7 +27,7 @@ func TestShareVhostRetargetsToNewPort(t *testing.T) {
 
 func TestAppShareVhostSkipsEmpty500Page(t *testing.T) {
 	vhost := shareVhost("api", "api.example.com", ModeNamed, "", ssl.Upstream{Port: "3000", App: true})
-	if strings.Contains(vhost, ssl.Empty500Import) || !strings.Contains(vhost, "reverse_proxy ingot_php_api:3000 {") {
+	if strings.Contains(vhost, ssl.Empty500Import) || !strings.Contains(vhost, "reverse_proxy ingot_project_api:3000 {") {
 		t.Fatalf("app share vhost:\n%s", vhost)
 	}
 }
@@ -49,7 +49,7 @@ func TestLinkedShareVhost(t *testing.T) {
 func TestContainerShareVhostUnchanged(t *testing.T) {
 	vhost := shareVhost("shop", "shop.example.com", ModeNamed, "", ssl.Upstream{Port: "80"})
 	want := "    # Wakes the project if it's asleep. The snippet only handles upstream\n    # failures, so basic_auth's 401 and its challenge pass through.\n    import ingot_wake shop\n}\n"
-	if !strings.HasSuffix(vhost, want) || !strings.Contains(vhost, "reverse_proxy ingot_php_shop:80 {") {
+	if !strings.HasSuffix(vhost, want) || !strings.Contains(vhost, "reverse_proxy ingot_project_shop:80 {") {
 		t.Fatalf("container share vhost changed:\n%s", vhost)
 	}
 }
