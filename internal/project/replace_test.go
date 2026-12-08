@@ -81,6 +81,16 @@ func (f *fakeOps) Remove(name string) error {
 
 func (f *fakeOps) LogTail(string) string { return f.log }
 func (f *fakeOps) Sleep(time.Duration)   {}
+func (f *fakeOps) Now() time.Time        { return time.Unix(1000, 0) }
+func (f *fakeOps) Asides(name string) []string {
+	var out []string
+	for n := range f.containers {
+		if _, ok := parsePrevious(n, name); ok {
+			out = append(out, n)
+		}
+	}
+	return out
+}
 
 func container(name, project, image string, running bool) *docker.ContainerInfo {
 	c := &docker.ContainerInfo{Name: name, Image: image, State: "stopped", Status: "exited",
@@ -109,7 +119,7 @@ func TestReplaceSwapsARunningContainer(t *testing.T) {
 	if c == nil || c.Image != "new" || c.State != "running" || len(f.containers) != 1 {
 		t.Fatalf("want only the new container, running; got %+v", f.containers)
 	}
-	want := "stop ingot_php_shop,rename ingot_php_shop ingot_php_shop.previous,stop ingot_php_shop.previous,create ingot_php_shop,remove ingot_php_shop.previous"
+	want := "stop ingot_php_shop,rename ingot_php_shop ingot_php_shop.previous-1000,stop ingot_php_shop.previous-1000,create ingot_php_shop,remove ingot_php_shop.previous-1000"
 	if got := strings.Join(f.calls, ","); got != want {
 		t.Errorf("calls:\n got %s\nwant %s", got, want)
 	}
@@ -169,31 +179,28 @@ func TestReplaceTreatsARestartingContainerAsFailed(t *testing.T) {
 
 func TestReplaceSaysHowToRestoreWhenPuttingBackFails(t *testing.T) {
 	f := newFakeOps(container("ingot_php_shop", "shop", "old", true))
-	f.failRename = "ingot_php_shop.previous"
+	f.failRename = "ingot_php_shop.previous-1000"
 	err := replaceContainer(f, "ingot_php_shop", true, func() error { return errors.New("boom") })
-	if err == nil || !strings.Contains(err.Error(), "docker rename ingot_php_shop.previous ingot_php_shop") {
+	if err == nil || !strings.Contains(err.Error(), "docker rename ingot_php_shop.previous-1000 ingot_php_shop") {
 		t.Fatalf("error = %v", err)
 	}
-	if f.containers["ingot_php_shop.previous"] == nil {
+	if f.containers["ingot_php_shop.previous-1000"] == nil {
 		t.Fatal("the old container should still be kept aside")
 	}
 }
 
 func TestReplaceRemovesALeftoverOnlyIfItsTheProjects(t *testing.T) {
-	f := newFakeOps(container("ingot_php_shop", "shop", "old", true), container("ingot_php_shop.previous", "shop", "older", false))
+	f := newFakeOps(container("ingot_php_shop", "shop", "old", true),
+		container("ingot_php_shop.previous-500", "shop", "older", false),
+		container("ingot_php_shop.previous-600", "other", "x", false))
 	if err := replaceContainer(f, "ingot_php_shop", true, creates(f, container("ingot_php_shop", "shop", "new", true))); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.containers) != 1 || f.containers["ingot_php_shop"].Image != "new" {
-		t.Fatalf("got %+v", f.containers)
+	if f.containers["ingot_php_shop"].Image != "new" || f.containers["ingot_php_shop.previous-500"] != nil {
+		t.Fatalf("want the new container and shop's leftover gone; got %+v", f.containers)
 	}
-
-	f = newFakeOps(container("ingot_php_shop", "shop", "old", true), container("ingot_php_shop.previous", "other", "x", false))
-	if err := replaceContainer(f, "ingot_php_shop", true, creates(f, container("ingot_php_shop", "shop", "new", true))); err == nil {
-		t.Fatal("replaced over another project's container")
-	}
-	if f.containers["ingot_php_shop"].Image != "old" || f.containers["ingot_php_shop.previous"] == nil {
-		t.Fatalf("touched containers: %+v", f.containers)
+	if f.containers["ingot_php_shop.previous-600"] == nil {
+		t.Fatal("removed a container labelled as another project's")
 	}
 }
 
@@ -208,30 +215,31 @@ func TestReplaceWithNoOldContainerRemovesAFailedNewOne(t *testing.T) {
 }
 
 func TestIsPreviousContainer(t *testing.T) {
-	if !IsPreviousContainer("ingot_php_shop.previous", "shop") {
+	if !IsPreviousContainer("ingot_php_shop.previous-1765230000", "shop") {
 		t.Error("shop's set-aside container not recognised")
 	}
-	// A project whose folder is called shop.previous is its own project.
-	if IsPreviousContainer("ingot_php_shop.previous", "shop.previous") || IsPreviousContainer("ingot_php_shop", "shop") {
-		t.Error("a project's own container taken for a set-aside one")
+	for _, c := range []struct{ name, project string }{
+		{"ingot_php_shop.previous-1765230000", "shop.previous-1765230000"}, // its own project
+		{"ingot_php_shop.previous", "shop"},
+		{"ingot_php_shop.previous-x", "shop"},
+		{"ingot_php_shop", "shop"},
+		{"ingot_php_shop.previous-1", ""},
+	} {
+		if IsPreviousContainer(c.name, c.project) {
+			t.Errorf("%s labelled %q taken for a set-aside container", c.name, c.project)
+		}
 	}
 }
 
-func TestSwapOverOnlyForAnAsideStoppedAMinuteAgo(t *testing.T) {
-	now := time.Now()
-	cases := []struct {
-		info docker.ContainerInfo
-		want bool
-	}{
-		{docker.ContainerInfo{State: "stopped", FinishedAt: now.Add(-2 * time.Minute)}, true},
-		{docker.ContainerInfo{State: "stopped", FinishedAt: now.Add(-5 * time.Second)}, false}, // a swap may be creating the new one
-		{docker.ContainerInfo{State: "running"}, false},
-		{docker.ContainerInfo{State: "stopped"}, false}, // no stop time
+func TestPreviousNameRecordsTheSwapStart(t *testing.T) {
+	at := time.Unix(1765230000, 0)
+	name := previousName("ingot_php_shop", at)
+	if got, ok := parsePrevious(name, "ingot_php_shop"); !ok || !got.Equal(at) {
+		t.Fatalf("parsePrevious(%q) = %v, %v", name, got, ok)
 	}
-	for i, c := range cases {
-		if got := swapOver(&c.info, now); got != c.want {
-			t.Errorf("case %d: swapOver = %v, want %v", i, got, c.want)
-		}
+	// "sho" is a prefix of "shop": shop's aside isn't sho's.
+	if _, ok := parsePrevious(name, "ingot_php_sho"); ok {
+		t.Fatal("another project's aside matched")
 	}
 }
 
@@ -241,7 +249,7 @@ func TestReplaceSetsAsideAStoppedContainer(t *testing.T) {
 	f := newFakeOps(container("ingot_php_shop", "shop", "old", true))
 	var asideState string
 	create := func() error {
-		asideState = f.containers["ingot_php_shop.previous"].State
+		asideState = f.containers["ingot_php_shop.previous-1000"].State
 		f.containers["ingot_php_shop"] = container("ingot_php_shop", "shop", "new", true)
 		return nil
 	}
