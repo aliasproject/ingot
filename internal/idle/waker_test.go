@@ -16,7 +16,7 @@ import (
 
 // shop is a project container that, if running, has been up for an hour.
 func shop(running bool) Container {
-	return Container{ID: "id-shop", Name: "ingot_php_shop", Project: "shop", Running: running,
+	return Container{ID: "id-shop", Name: "ingot_project_shop", Project: "shop", Running: running,
 		StartedAt: time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)}
 }
 
@@ -54,7 +54,7 @@ func TestWakeStartsContainerAndRedirectsToSameURL(t *testing.T) {
 	if loc := rw.Header().Get("Location"); loc != "/cart/add?id=7" {
 		t.Fatalf("Location = %q, want the original path and query", loc)
 	}
-	if f.starts != 1 || !f.containers["ingot_php_shop"].Running {
+	if f.starts != 1 || !f.containers["ingot_project_shop"].Running {
 		t.Fatal("container wasn't started")
 	}
 }
@@ -75,7 +75,7 @@ func TestRunningButUnreachableDoesNotRedirectLoop(t *testing.T) {
 }
 
 func TestOnlyStartsContainersOfTheNamedProject(t *testing.T) {
-	// ingot_php_shop exists but belongs to some other project label - never
+	// ingot_project_shop exists but belongs to some other project label - never
 	// start a container ingot didn't create for this project.
 	other := shop(false)
 	other.Project = "not-shop"
@@ -249,11 +249,11 @@ func TestWakeDuringAStopStartsItOnceTheStopFinishes(t *testing.T) {
 	go func() {
 		time.Sleep(300 * time.Millisecond)
 		f.mu.Lock()
-		f.containers["ingot_php_shop"].Running = false // the stop completes
+		f.containers["ingot_project_shop"].Running = false // the stop completes
 		f.mu.Unlock()
 		for {
 			f.mu.Lock()
-			up := f.containers["ingot_php_shop"].Running
+			up := f.containers["ingot_project_shop"].Running
 			f.mu.Unlock()
 			if up {
 				ready.Store(true)
@@ -345,8 +345,8 @@ func TestUnlabelledContainerIsNotSentToIngotLs(t *testing.T) {
 	f := newFakeEngine(other)
 	rw := httptest.NewRecorder()
 	newWaker(f).ServeHTTP(rw, wakeRequest(http.MethodGet, "/", "shop"))
-	if body := rw.Body.String(); rw.Code != http.StatusNotFound || f.starts != 0 || strings.Contains(body, `id="copy"`) || !strings.Contains(body, "ingot_php_shop") {
-		t.Errorf("status %d, starts %d: want a 404 naming ingot_php_shop with no command", rw.Code, f.starts)
+	if body := rw.Body.String(); rw.Code != http.StatusNotFound || f.starts != 0 || strings.Contains(body, `id="copy"`) || !strings.Contains(body, "ingot_project_shop") {
+		t.Errorf("status %d, starts %d: want a 404 naming ingot_project_shop with no command", rw.Code, f.starts)
 	}
 }
 
@@ -487,5 +487,17 @@ func TestReloadAfterAFailedWakeShowsTheFailure(t *testing.T) {
 	}
 	if n := f.startCount(); n != starts {
 		t.Errorf("starts went from %d to %d: the reload started another wake", starts, n)
+	}
+}
+
+func TestWakesAContainerNotYetRenamed(t *testing.T) {
+	// Made before v2.6 and not yet renamed by `ingot global refresh`.
+	c := shop(false)
+	c.Name = LegacyContainerName("shop")
+	f := newFakeEngine(c)
+	rw := httptest.NewRecorder()
+	newWaker(f).ServeHTTP(rw, wakeRequest(http.MethodGet, "/", "shop"))
+	if rw.Code != http.StatusTemporaryRedirect || f.starts != 1 {
+		t.Fatalf("status %d, starts %d: want the old-named container woken", rw.Code, f.starts)
 	}
 }

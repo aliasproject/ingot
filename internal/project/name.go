@@ -18,7 +18,7 @@ import (
 const pathLabel = "ingot.project.path"
 
 // projectNameRe is what `ingot start --name` accepts: one DNS label, since
-// the name becomes <name>.test and ingot_php_<name>.
+// the name becomes <name>.test and ingot_project_<name>.
 var projectNameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // ValidateProjectName reports whether name can name a project.

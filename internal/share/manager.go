@@ -2,7 +2,7 @@
 // Tunnels (ingot share).
 //
 // Traffic path: cloudflared (a container on ingot_internal) -> Caddy
-// (http://ingot_proxy:80) -> ingot_php_<project>:<port>, the project's port
+// (http://ingot_proxy:80) -> ingot_project_<project>:<port>, the project's port
 // (80, or an app's own; see ssl.Manager.ProjectPort). Each share is one
 // <project>.share.caddyfile vhost in the ingot_vhosts volume, matched on the
 // exact public hostname so it wins over the base Caddyfile's http:// redirect

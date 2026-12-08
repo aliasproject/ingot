@@ -11,6 +11,7 @@ import (
 
 	"github.com/aliasproject/ingot/internal/config"
 	"github.com/aliasproject/ingot/internal/docker"
+	"github.com/aliasproject/ingot/internal/idle"
 	"github.com/aliasproject/ingot/internal/ssl"
 )
 
@@ -509,7 +510,8 @@ func (m *Manager) waitForContainers(containers []string, timeout time.Duration) 
 // ListManagedContainers enumerates every global-service container (dns,
 // the reverse proxy, mail, and any database): GlobalServices members by
 // exact name, everything else (databases) by the "ingot_" name prefix,
-// excluding project containers ("ingot_php_*"). Discovery is done by name
+// excluding project containers ("ingot_project_*", and "ingot_php_*" from
+// before the rename). Discovery is done by name
 // rather than by label or in-process config because pause/resume run as
 // separate CLI invocations that don't share config.Config.Databases with
 // each other.
@@ -539,7 +541,7 @@ func (m *Manager) ListManagedContainers() ([]string, error) {
 		if strings.HasPrefix(name, "ingot_share") {
 			continue
 		}
-		if globalServiceNames[name] || (strings.HasPrefix(name, "ingot_") && !strings.HasPrefix(name, "ingot_php_")) {
+		if globalServiceNames[name] || (strings.HasPrefix(name, "ingot_") && !strings.HasPrefix(name, idle.ContainerPrefix) && !strings.HasPrefix(name, idle.LegacyContainerPrefix)) {
 			managed = append(managed, name)
 		}
 	}
