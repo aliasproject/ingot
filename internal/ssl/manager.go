@@ -751,10 +751,14 @@ func (m *Manager) VhostRepointer() (func(project string) error, error) {
 	// caller renames the container back to.
 	return func(project string) error {
 		written := map[string]string{} // file -> original content
-		undo := func() {
+		// undo returns err, with any vhost it couldn't put back.
+		undo := func(err error) error {
 			for file, original := range written {
-				m.docker.WriteFileToVolume("ingot_vhosts", file, []byte(original))
+				if werr := m.docker.WriteFileToVolume("ingot_vhosts", file, []byte(original)); werr != nil {
+					err = fmt.Errorf("%w; and %s couldn't be put back, so it may name the new container: %v", err, file, werr)
+				}
 			}
+			return err
 		}
 		for _, file := range files {
 			if !strings.HasPrefix(file, project+".") {
@@ -762,15 +766,14 @@ func (m *Manager) VhostRepointer() (func(project string) error, error) {
 			}
 			content, err := m.docker.ReadFileFromVolume("ingot_vhosts", file)
 			if err != nil {
-				undo()
-				return fmt.Errorf("failed to read %s: %w", file, err)
+				return undo(fmt.Errorf("failed to read %s: %w", file, err))
 			}
 			if updated := RepointUpstream(content, project); updated != content {
-				if err := m.docker.WriteFileToVolume("ingot_vhosts", file, []byte(updated)); err != nil {
-					undo()
-					return fmt.Errorf("failed to write %s: %w", file, err)
-				}
+				// Recorded first: a failed write may leave the file cut short.
 				written[file] = content
+				if err := m.docker.WriteFileToVolume("ingot_vhosts", file, []byte(updated)); err != nil {
+					return undo(fmt.Errorf("failed to write %s: %w", file, err))
+				}
 			}
 		}
 		return nil
