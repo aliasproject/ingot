@@ -392,6 +392,8 @@ func TestSlowWakeAnswersWithAStartingPageThenRedirects(t *testing.T) {
 	// Past WakeTimeout, a compiling project is still waking, not failed.
 	time.Sleep(1100 * time.Millisecond)
 	ready.Store(true)
+	// The wake checks every 100ms; hold long enough for it to notice.
+	w.HoldFor = 5 * time.Second
 	rw = httptest.NewRecorder()
 	w.ServeHTTP(rw, wakeRequest(http.MethodGet, "/dashboard", "shop"))
 	if rw.Code != http.StatusTemporaryRedirect {
