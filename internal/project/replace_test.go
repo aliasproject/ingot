@@ -192,7 +192,8 @@ func TestReplaceSaysHowToRestoreWhenPuttingBackFails(t *testing.T) {
 func TestReplaceRemovesALeftoverOnlyIfItsTheProjects(t *testing.T) {
 	f := newFakeOps(container("ingot_php_shop", "shop", "old", true),
 		container("ingot_php_shop.previous-500", "shop", "older", false),
-		container("ingot_php_shop.previous-600", "other", "x", false))
+		container("ingot_php_shop.previous-600", "other", "x", false),
+		container("ingot_php_shop.previous-990", "shop", "another swap's", false))
 	if err := replaceContainer(f, "ingot_php_shop", true, creates(f, container("ingot_php_shop", "shop", "new", true))); err != nil {
 		t.Fatal(err)
 	}
@@ -201,6 +202,9 @@ func TestReplaceRemovesALeftoverOnlyIfItsTheProjects(t *testing.T) {
 	}
 	if f.containers["ingot_php_shop.previous-600"] == nil {
 		t.Fatal("removed a container labelled as another project's")
+	}
+	if f.containers["ingot_php_shop.previous-990"] == nil {
+		t.Fatal("removed an aside young enough to be another swap's")
 	}
 }
 
@@ -258,5 +262,17 @@ func TestReplaceSetsAsideAStoppedContainer(t *testing.T) {
 	}
 	if asideState != "stopped" {
 		t.Fatalf("aside container was %q during the create", asideState)
+	}
+}
+
+func TestRestoreThatOnlyFailsToStartDoesNotSayToRemoveTheContainer(t *testing.T) {
+	f := newFakeOps(container("ingot_php_shop", "shop", "old", true))
+	f.failStart = true
+	err := replaceContainer(f, "ingot_php_shop", true, func() error { return errors.New("boom") })
+	if err == nil || strings.Contains(err.Error(), "docker rm") || !strings.Contains(err.Error(), "docker start ingot_php_shop") {
+		t.Fatalf("error = %v", err)
+	}
+	if c := f.containers["ingot_php_shop"]; c == nil || c.Image != "old" {
+		t.Fatalf("old container not back under its name: %+v", f.containers)
 	}
 }

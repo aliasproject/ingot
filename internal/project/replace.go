@@ -1,6 +1,7 @@
 package project
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -190,9 +191,15 @@ func replaceContainer(ops containerOps, name string, running bool, create func()
 		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" The new container is running, but the old one couldn't be removed (%v). Remove it with: docker rm -f %s\n", err, aside)
 	}
 	// Containers earlier swaps left aside when they were killed outright:
-	// the one in place is newer. Another project's aren't Ingot's to remove.
+	// the one in place is newer. Another project's aren't Ingot's to remove,
+	// and nor is one younger than previousAge, which may be a swap running
+	// in another terminal.
 	project := old.Labels["ingot.project.name"]
 	for _, leftover := range ops.Asides(name) {
+		at, _ := parsePrevious(leftover, name)
+		if ops.Now().Sub(at) < previousAge {
+			continue
+		}
 		if info, err := ops.Inspect(leftover); err == nil && project != "" && info.Labels["ingot.project.name"] == project {
 			ops.Remove(leftover)
 		}
@@ -242,14 +249,27 @@ func restore(ops containerOps, name, aside string, wasRunning bool) error {
 		return err
 	}
 	if wasRunning {
-		return ops.Start(name)
+		if err := ops.Start(name); err != nil {
+			return errNotStarted{err}
+		}
 	}
 	return nil
 }
 
+// errNotStarted is restore's error when the old container is back under
+// its name but couldn't be started again.
+type errNotStarted struct{ err error }
+
+func (e errNotStarted) Error() string { return e.err.Error() }
+
 // withRestore words the error from a failed swap: what failed, and whether
 // the old container is back.
 func withRestore(failed, restoreErr error, name, aside string) error {
+	var notStarted errNotStarted
+	if errors.As(restoreErr, &notStarted) {
+		return fmt.Errorf("%w\nThe old container is back, with its settings, but didn't start again (%v). Start it with: docker start %s",
+			failed, notStarted.err, name)
+	}
 	if restoreErr != nil {
 		return fmt.Errorf("%w\nThe old container couldn't be put back (%v). It's kept as %s; to put it back, run:\n  docker rm -f %s && docker rename %s %s && docker start %s",
 			failed, restoreErr, aside, name, aside, name, name)
