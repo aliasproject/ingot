@@ -784,10 +784,7 @@ func (m *Manager) AddDatabase(name, dbType, version string) error {
 	}
 
 	// Display name for output
-	displayName := "MySQL"
-	if dbType == "postgresql" {
-		displayName = "PostgreSQL"
-	}
+	displayName := DatabaseDisplayName(dbType)
 
 	fmt.Printf(utils.Colorize("[SUCCESS]", utils.ColorGreen)+" %s '%s' (version %s) configured on port %s\n", displayName, name, version, port)
 	fmt.Println("Restarting global services to apply changes...")

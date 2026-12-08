@@ -270,7 +270,7 @@ func printDatabaseUsage() {
   ingot database remove                 Remove a database service (its data is kept)
   ingot database list                   List database services
 
-Types and versions (the first version is the default):
+Types and versions, newest first:
   mysql        %s
   postgresql   %s
 

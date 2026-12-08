@@ -32,7 +32,7 @@ const (
 )
 
 // DatabaseVersions lists the versions `ingot database add` offers for each
-// type, newest first; the first is the default. PostgreSQL 18 isn't here: its
+// type, newest first. PostgreSQL 18 isn't here: its
 // image keeps data under /var/lib/postgresql/18 and refuses the
 // /var/lib/postgresql/data mount generateComposeConfig gives it.
 var DatabaseVersions = map[string][]string{
