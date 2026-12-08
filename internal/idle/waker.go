@@ -146,7 +146,9 @@ func (w *Waker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	case w.inProgress(c.ID) != nil || !c.Running || !w.ready(ctx, c):
 		if err := w.failedWithin(c.ID, recentStart); err != nil {
 			// The Starting page reloads once its check gets anything else,
-			// such as this failure: show it rather than start again.
+			// such as this failure: show it rather than start again. A
+			// project restarted by hand in this window shows the failure
+			// until the record expires; the next reload then wakes it.
 			w.wakeFailed(rw, project, err)
 			return
 		}
@@ -339,7 +341,10 @@ func (w *Waker) start(ctx context.Context, c *Container) error {
 		// A container that was being stopped when the request came in
 		// (by the watcher, or `ingot stop`) still counted as running, so
 		// Start was a no-op. Once the stop finishes, start it for real -
-		// once: a container that stops again has exited on its own.
+		// once: a container that stops again has exited on its own. A
+		// server that crashes after a long compile is also started once
+		// more (a warm rebuild); telling the two apart needs the
+		// container's FinishedAt, which Container doesn't carry.
 		if i%10 == 0 {
 			if cur, err := w.Engine.Inspect(ctx, c.ID); err == nil && !cur.Running {
 				if restarted {
