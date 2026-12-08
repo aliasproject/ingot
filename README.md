@@ -126,7 +126,7 @@ ingot php [version]         Change the PHP version (PHP, prebuilt image only)
 ingot server-root [path]    Change the server root directory (PHP only)
 ingot image [mode]          Switch image mode without recreating from scratch (prebuilt is PHP and Laravel for Rust only)
 ingot port [port]           Show or change the port an app listens on
-ingot mount [setting]       Show or change how an app gets its code
+ingot mount [setting]       Show or change how an app, or a Laravel for Rust app on its own image, gets its code
 ingot link <port>           Serve an app running on this computer here
 ingot unlink                Stop serving it
 ```
@@ -270,6 +270,14 @@ are kept in the `ingot_cargo_registry`, `ingot_cargo_git` and
 recreating a container doesn't mean compiling the framework again. Because
 the build folder is shared, Cargo lets one project compile at a time: if two
 rebuild at once, the second waits for the first.
+
+A Laravel for Rust app's own Dockerfile is usually its release build, with the
+compiled binary in the image's working directory. On first start with it (or
+with a pulled image), Ingot asks how the container gets your code, as for any
+other app: run what the image built (`ingot mount none`; `ingot rebuild` after
+changes) or mount the folder at the working directory. See
+[Apps in other languages](#apps-in-other-languages). The dev image always has
+the folder at `/app`.
 
 Whichever image it runs, Ingot sets `SERVER_HOST=0.0.0.0` and
 `SERVER_PORT=80`, which the app reads ahead of its `.env`, and

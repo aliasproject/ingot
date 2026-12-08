@@ -32,8 +32,8 @@ func (h *Handler) handleMount(args []string) error {
 	}
 
 	setting := strings.TrimSpace(args[0])
-	if !proj.IsApp() {
-		return fmt.Errorf("'%s' is %s, whose image expects the project at %s", proj.Name, proj.Kind(), project.DefaultMountPath)
+	if !proj.ChoosesMount() {
+		return fmt.Errorf("'%s' is %s on its prebuilt image, which expects the project at %s", proj.Name, proj.Kind(), project.DefaultMountPath)
 	}
 	if err := project.ValidateMount(setting); err != nil {
 		return err

@@ -49,19 +49,30 @@ func ValidateMount(setting string) error {
 	return nil
 }
 
-// MountSetting is the project's mount setting as stored: only an app
-// chooses one, so the others always get DefaultMountPath.
+// ChoosesMount reports whether the project chooses how its folder reaches
+// the container: an app, or a Laravel for Rust app on its own image (its
+// Dockerfile is usually a release build whose binary sits in the WORKDIR,
+// which a mount at /app would hide). PHP and the Laravel for Rust dev image
+// always expect the project at DefaultMountPath.
+func (p *Project) ChoosesMount() bool {
+	return p.IsApp() || (p.Runtime == RuntimeLaravelRust && p.ImageType == "custom")
+}
+
+// MountSetting is the project's mount setting as stored: only a project
+// that chooses one has it, so the others always get DefaultMountPath.
 func (p *Project) MountSetting() string {
-	if p.IsApp() && p.Mount != "" {
+	if p.ChoosesMount() && p.Mount != "" {
 		return p.Mount
 	}
 	return DefaultMountPath
 }
 
 // mountLabelValue is what createContainer stores in the mount label: empty
-// for anything but an app, so those keep reading as DefaultMountPath.
+// for a project that doesn't choose one, so it keeps reading as
+// DefaultMountPath (including a Laravel for Rust app moved back to the dev
+// image).
 func mountLabelValue(p *Project) string {
-	if !p.IsApp() {
+	if !p.ChoosesMount() {
 		return ""
 	}
 	return p.Mount

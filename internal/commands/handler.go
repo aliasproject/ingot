@@ -770,6 +770,12 @@ func (h *Handler) handleStart(args ...string) error {
 				imageChoice.ImageSource = "pull"
 				imageChoice.ImageURL = utils.GetInput("Image to pull (e.g. myuser/myimage:tag): ")
 			}
+			// A Laravel for Rust app's own image is usually a release build
+			// with its binary in the WORKDIR: mounting the folder over it
+			// would hide the binary.
+			if proj.Runtime == project.RuntimeLaravelRust && imageChoice.ImageType == "custom" {
+				imageChoice.Mount = promptForMount(imageChoice.ImageSource == "pull")
+			}
 		}
 
 		if proj.IsPHP() && !useDockerfile && imageChoice.ImageType != "custom" {
@@ -1153,6 +1159,8 @@ func (h *Handler) handleImage(args []string) error {
 			exposed = proj.AppPort()
 		}
 		imageChoice.Port = promptForPort(exposed)
+	}
+	if proj.IsApp() || (proj.Runtime == project.RuntimeLaravelRust && imageChoice.ImageType == "custom") {
 		// The new image may need the code mounted where the old one
 		// didn't, or the other way round.
 		imageChoice.Mount = promptForMount(imageChoice.ImageSource == "pull")

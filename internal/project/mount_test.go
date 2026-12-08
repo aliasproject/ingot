@@ -80,3 +80,25 @@ func TestNormalizeMount(t *testing.T) {
 		}
 	}
 }
+
+func TestLaravelRustOnItsOwnImageChoosesTheMount(t *testing.T) {
+	cases := []struct {
+		name string
+		p    Project
+		want string
+	}{
+		{"PHP ignores a stored mount", Project{Runtime: RuntimePHP, Mount: MountNone}, DefaultMountPath},
+		{"Laravel for Rust dev image ignores it", Project{Runtime: RuntimeLaravelRust, ImageType: "prebuilt", Mount: MountNone}, DefaultMountPath},
+		{"Laravel for Rust on its Dockerfile keeps it", Project{Runtime: RuntimeLaravelRust, ImageType: "custom", Mount: MountNone}, MountNone},
+		{"Laravel for Rust on its Dockerfile, unset", Project{Runtime: RuntimeLaravelRust, ImageType: "custom"}, DefaultMountPath},
+		{"an app keeps it", Project{Runtime: RuntimeApp, ImageType: "custom", Mount: MountWorkdir}, MountWorkdir},
+	}
+	for _, c := range cases {
+		if got := c.p.MountSetting(); got != c.want {
+			t.Errorf("%s: MountSetting = %q, want %q", c.name, got, c.want)
+		}
+		if got, want := mountLabelValue(&c.p), map[bool]string{true: c.p.Mount, false: ""}[c.p.ChoosesMount()]; got != want {
+			t.Errorf("%s: label = %q, want %q", c.name, got, want)
+		}
+	}
+}
