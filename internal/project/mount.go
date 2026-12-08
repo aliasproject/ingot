@@ -6,7 +6,8 @@ import (
 	"strings"
 )
 
-// How an app project's folder reaches its container, stored in the
+// How a project's folder reaches its container, for one that ChoosesMount
+// (an app, or a Laravel for Rust app on its own image), stored in the
 // ingot.project.mount label:
 //   - MountNone: no bind mount at all. The container runs exactly what its
 //     image built (a compiled binary, installed node_modules), so code
@@ -15,8 +16,8 @@ import (
 //     a dev server (air, nodemon, cargo watch) runs and reloads on edits.
 //   - an absolute path: the folder is bind-mounted there.
 //
-// A missing label means DefaultMountPath, which is what PHP, Laravel for
-// Rust and every project created before this setting existed use.
+// A missing label means DefaultMountPath, which is what PHP, the Laravel for
+// Rust dev image and every project created before this setting existed use.
 const (
 	MountNone        = "none"
 	MountWorkdir     = "workdir"
@@ -139,8 +140,8 @@ func (m *Manager) imageWorkdir(image string) (string, error) {
 }
 
 // ChangeMount sets how a project's folder reaches its container (only one
-// that ChoosesMount) and
-// recreates the container, keeping it running or stopped as it was.
+// that ChoosesMount) and recreates the container, keeping it running or
+// stopped as it was.
 func (m *Manager) ChangeMount(setting string) error {
 	project, err := m.GetCurrentProject()
 	if err != nil {
@@ -150,7 +151,7 @@ func (m *Manager) ChangeMount(setting string) error {
 		return fmt.Errorf("project not initialized")
 	}
 	if !project.ChoosesMount() {
-		return fmt.Errorf("'%s' is %s on its prebuilt image, which expects the project at %s", project.Name, project.Kind(), DefaultMountPath)
+		return fmt.Errorf("'%s' is %s, whose image expects the project at %s", project.Name, project.Kind(), DefaultMountPath)
 	}
 	if err := ValidateMount(setting); err != nil {
 		return err

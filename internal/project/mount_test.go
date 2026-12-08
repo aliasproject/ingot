@@ -30,7 +30,7 @@ func TestMountTarget(t *testing.T) {
 	}
 }
 
-func TestMountSettingOnlyForApps(t *testing.T) {
+func TestMountSettingOnlyForProjectsThatChooseIt(t *testing.T) {
 	app := &Project{Runtime: RuntimeApp, Mount: MountNone}
 	if app.MountSetting() != MountNone || mountLabelValue(app) != MountNone {
 		t.Errorf("app: setting %q, label %q, want none", app.MountSetting(), mountLabelValue(app))

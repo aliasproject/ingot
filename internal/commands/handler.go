@@ -1041,9 +1041,8 @@ func (h *Handler) chooseAppImage(proj *project.Project) (project.ImageChoice, er
 }
 
 // promptForMount asks how an app's code (or a Laravel for Rust app's, on
-// its own image) reaches its container. A
-// Dockerfile is usually the app's build, so running what it built comes
-// first; a pulled image is more often a stock runtime (node, golang) that
+// its own image) reaches its container. A Dockerfile is usually the app's
+// build, so running what it built comes first; a pulled image is more often a stock runtime (node, golang) that
 // needs the code mounted.
 func promptForMount(pulled bool) string {
 	const (
@@ -2045,8 +2044,9 @@ COMMANDS:
 
   Apps (any language, from a Dockerfile or image):
     port [port]        Show or change the port the app listens on
-    mount [setting]    Show or change how an app (or a Laravel for Rust app on its own image) gets its code: none,
-                        workdir, or an absolute path
+    mount [setting]    Show or change how the app gets its code: none,
+                        workdir, or an absolute path (also for a Laravel
+                        for Rust app on its own image)
 
   PHP projects:
     php [version]      Change the PHP version (prebuilt image only)

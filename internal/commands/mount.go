@@ -9,8 +9,8 @@ import (
 )
 
 // handleMount shows or changes how a project's code reaches its container,
-// for an app or a Laravel for Rust app on its own image (project.ChoosesMount). Its
-// container:
+// for an app or a Laravel for Rust app on its own image
+// (project.ChoosesMount):
 //
 //	ingot mount           show it
 //	ingot mount none      run what the image built
@@ -34,7 +34,7 @@ func (h *Handler) handleMount(args []string) error {
 
 	setting := strings.TrimSpace(args[0])
 	if !proj.ChoosesMount() {
-		return fmt.Errorf("'%s' is %s on its prebuilt image, which expects the project at %s", proj.Name, proj.Kind(), project.DefaultMountPath)
+		return fmt.Errorf("'%s' is %s, whose image expects the project at %s", proj.Name, proj.Kind(), project.DefaultMountPath)
 	}
 	if err := project.ValidateMount(setting); err != nil {
 		return err

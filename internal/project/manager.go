@@ -1259,7 +1259,8 @@ func (m *Manager) createContainer(project *Project) error {
 	envVars := containerEnv(project)
 
 	// The project folder is bind-mounted where the image expects it: /app
-	// for PHP and Laravel for Rust, and for an app wherever its mount
+	// for PHP and the Laravel for Rust dev image, and for an app (or Laravel
+	// for Rust on its own image) wherever its mount
 	// setting says, or nowhere, so a Dockerfile that builds into /app isn't
 	// hidden by the mount. Only a container with the folder mounted runs as
 	// the host user (see hostUIDRootGroup); without one it runs as the user
