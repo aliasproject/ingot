@@ -12,11 +12,12 @@ import (
 	"time"
 
 	"github.com/aliasproject/ingot/internal/docker"
+	"github.com/aliasproject/ingot/internal/idle"
 	"github.com/aliasproject/ingot/internal/utils"
 )
 
 // previousSuffix names a project's old container while a new one replaces
-// it, with the time the swap started: ingot_php_shop.previous-1765230000.
+// it, with the time the swap started: ingot_project_shop.previous-1765230000.
 // The name is the swap's only record, so a swap needs no lock or file. A
 // container found under such a name is only touched if its project label
 // matches.
@@ -50,8 +51,12 @@ func IsPreviousContainer(name, project string) bool {
 	if project == "" {
 		return false
 	}
-	_, ok := parsePrevious(name, ContainerName(project))
-	return ok
+	for _, c := range idle.ContainerNames(project) {
+		if _, ok := parsePrevious(name, c); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // previousAge is how long after its swap started a set-aside container is

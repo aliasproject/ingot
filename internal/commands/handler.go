@@ -225,6 +225,7 @@ func (h *Handler) handleGlobalCommand(args []string) error {
 			fmt.Println(utils.Colorize("[INFO]", utils.ColorBlue) + " Global services aren't set up yet, so there's nothing to refresh. Run 'ingot global start'.")
 			return nil
 		}
+		h.renameOldContainers()
 		fmt.Println(utils.Colorize("[SUCCESS]", utils.ColorGreen) + " Proxy config and pages refreshed")
 		return nil
 
@@ -819,7 +820,7 @@ func (h *Handler) handleStart(args ...string) error {
 			return
 		}
 		fmt.Printf(utils.Colorize("[CLEANUP]", utils.ColorCyan)+" Cleaning up after failure: %s\n", reason)
-		containerName := fmt.Sprintf("ingot_php_%s", proj.Name)
+		containerName := proj.Container
 
 		// Try to stop the container first
 		if stopErr := h.docker.Run("stop", containerName); stopErr != nil {
@@ -913,6 +914,41 @@ func (h *Handler) handleStart(args ...string) error {
 	// Something went wrong if we get here
 	cleanupOnFailure("project started but status is unclear")
 	return fmt.Errorf("project started but status is unclear. Run 'ingot status' to check")
+}
+
+// renameOldContainers renames project containers made by older versions,
+// ingot_php_<name>, to ingot_project_<name>, and points their vhosts at the
+// new names. It waits for a waker at this version (Refresh moves it), since
+// an older one looks containers up by the old names only. Every lookup
+// accepts both names, so a container left unrenamed keeps working.
+func (h *Handler) renameOldContainers() {
+	current, err := h.services.IdleCurrent()
+	if err != nil {
+		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Project containers keep their old names, which still work: %v\n", err)
+		return
+	}
+	if !current {
+		fmt.Println(utils.Colorize("[WARNING]", utils.ColorYellow) + " Project containers keep their old names (ingot_php_<name>) until the idle waker runs this version. Run 'ingot global refresh' again.")
+		return
+	}
+	repoint, err := h.ssl.VhostRepointer()
+	if err != nil {
+		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Project containers keep their old names, which still work: %v\n", err)
+		return
+	}
+	renamed, err := h.projects.RenameOldContainers(repoint)
+	if err != nil {
+		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Project containers keep their old names, which still work: %v\n", err)
+	}
+	if len(renamed) == 0 {
+		return
+	}
+	if h.docker.IsContainerRunning("ingot_proxy") {
+		if err := h.ssl.ReloadCaddy(); err != nil {
+			fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Couldn't reload Caddy after renaming project containers: %v. Run 'ingot global restart'.\n", err)
+		}
+	}
+	fmt.Printf(utils.Colorize("[INFO]", utils.ColorBlue)+" Renamed %d project container(s) from ingot_php_<name> to ingot_project_<name>\n", len(renamed))
 }
 
 // takeNameFlag takes `--name <name>` or `--name=<name>` out of start's

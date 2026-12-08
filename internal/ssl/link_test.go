@@ -32,7 +32,7 @@ func TestLinkVhost(t *testing.T) {
 			t.Errorf("relayed link vhost lacks %q:\n%s", want, relayed)
 		}
 	}
-	for _, unwanted := range []string{"ingot_wake", "ingot_empty_500", "ingot_php_"} {
+	for _, unwanted := range []string{"ingot_wake", "ingot_empty_500", "ingot_project_"} {
 		if strings.Contains(relayed, unwanted) {
 			t.Errorf("link vhost has %q, which only container projects use:\n%s", unwanted, relayed)
 		}
@@ -62,7 +62,7 @@ func TestRetargetLinkVhost(t *testing.T) {
 }
 
 func TestUpstreamTarget(t *testing.T) {
-	if got := (Upstream{Port: "80"}).Target("shop"); got != "ingot_php_shop:80" {
+	if got := (Upstream{Port: "80"}).Target("shop"); got != "ingot_project_shop:80" {
 		t.Errorf("container target = %q", got)
 	}
 	up := (&Link{Project: "api", Port: "3000", Relay: true}).Upstream()
