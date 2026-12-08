@@ -148,6 +148,15 @@ func (m *Manager) GetCurrentProject() (*Project, error) {
 
 	// Check if project is initialized
 	info, err := m.docker.InspectContainer(container)
+	if err == docker.ErrContainerNotFound {
+		recovered, recoverErr := m.recoverPrevious(name, container)
+		if recoverErr != nil {
+			return nil, recoverErr
+		}
+		if recovered {
+			info, err = m.docker.InspectContainer(container)
+		}
+	}
 	if err == nil && !labelled {
 		// The container named for this folder wasn't started from it.
 		if owner := otherFolder(info.Labels[pathLabel], cwd, name != found); owner != "" {
@@ -471,12 +480,8 @@ func (m *Manager) Start(phpVersion string, imageChoice ImageChoice, serverRoot .
 					reasons = append(reasons, "a newer image is available")
 				}
 				fmt.Printf(utils.Colorize("[RESTARTING]", utils.ColorCyan)+" %s, recreating container...\n", strings.Join(reasons, " and "))
-				m.prepareBuild(project)
-				if err := m.docker.RemoveContainer(project.Container, true); err != nil {
-					return fmt.Errorf("failed to remove old container: %w", err)
-				}
 				project.PHPVersion = desiredPHPVersion
-				if err := m.createContainer(project); err != nil {
+				if err := m.replace(project, true); err != nil {
 					return fmt.Errorf("failed to recreate container: %w", err)
 				}
 				return nil
@@ -526,16 +531,8 @@ func (m *Manager) Rebuild() error {
 	}
 
 	project.rebuildImage = true
-	m.prepareBuild(project)
-
-	if m.docker.ContainerExists(project.Container) {
-		fmt.Printf(utils.Colorize("[REBUILDING]", utils.ColorCyan)+" Recreating '%s'...\n", project.Container)
-		if err := m.docker.RemoveContainer(project.Container, true); err != nil {
-			return fmt.Errorf("failed to remove existing container: %w", err)
-		}
-	}
-
-	return m.createContainer(project)
+	fmt.Printf(utils.Colorize("[REBUILDING]", utils.ColorCyan)+" Recreating '%s'...\n", project.Container)
+	return m.replace(project, true)
 }
 
 // Stop stops the project container
@@ -581,7 +578,7 @@ func (m *Manager) Remove(force bool) error {
 		}
 	}
 
-	// No project configuration files to remove
+	m.removePrevious(project.Name, project.Container)
 
 	return nil
 }
@@ -601,15 +598,8 @@ func (m *Manager) ChangePHPVersion(newVersion string) error {
 		return nil // Already using this version
 	}
 
-	// Stop and remove existing container
-	m.prepareBuild(project)
-	if err := m.docker.RemoveContainer(project.Container, true); err != nil {
-		return fmt.Errorf("failed to remove old container: %w", err)
-	}
-
-	// Create new container with new PHP version
 	project.PHPVersion = newVersion
-	if err := m.createContainer(project); err != nil {
+	if err := m.replace(project, true); err != nil {
 		return fmt.Errorf("failed to create new container: %w", err)
 	}
 
@@ -654,13 +644,7 @@ func (m *Manager) ChangeImage(choice ImageChoice) error {
 		project.Mount = choice.Mount
 	}
 	project.rebuildImage = true
-	m.prepareBuild(project)
-
-	if err := m.docker.RemoveContainer(project.Container, true); err != nil {
-		return fmt.Errorf("failed to remove old container: %w", err)
-	}
-
-	if err := m.createContainer(project); err != nil {
+	if err := m.replace(project, true); err != nil {
 		return fmt.Errorf("failed to create new container: %w", err)
 	}
 
@@ -688,23 +672,10 @@ func (m *Manager) ChangeServerRoot(newServerRoot string) error {
 		return nil // Already using this server root
 	}
 
-	// Stop and remove existing container if running
-	if project.Status == "running" {
-		m.prepareBuild(project)
-		if err := m.docker.RemoveContainer(project.Container, true); err != nil {
-			return fmt.Errorf("failed to remove old container: %w", err)
-		}
-	}
-
-	// Create new container with new server root if it was running
-	if project.Status == "running" {
-		project.ServerRoot = newServerRoot
-		if err := m.createContainer(project); err != nil {
-			return fmt.Errorf("failed to create new container: %w", err)
-		}
-	}
-
-	return nil
+	// Recreated even when stopped (and left stopped), since the label is
+	// the only record of the server root.
+	project.ServerRoot = newServerRoot
+	return m.recreate(project)
 }
 
 // SetEnv adds or replaces user env vars on the current project and recreates
@@ -773,19 +744,8 @@ func (m *Manager) UnsetEnv(keys []string) error {
 // its labels are the only place these settings persist, so removing it and
 // waiting for the next start would lose them.
 func (m *Manager) recreate(project *Project) error {
-	wasRunning := project.Status == "running"
-
-	m.prepareBuild(project)
-	if err := m.docker.RemoveContainer(project.Container, true); err != nil {
-		return fmt.Errorf("failed to remove old container: %w", err)
-	}
-	if err := m.createContainer(project); err != nil {
-		return fmt.Errorf("failed to create new container: %w", err)
-	}
-	if !wasRunning {
-		if err := m.docker.StopContainer(project.Container, 10); err != nil {
-			return fmt.Errorf("failed to stop recreated container: %w", err)
-		}
+	if err := m.replace(project, project.Status == "running"); err != nil {
+		return fmt.Errorf("failed to recreate the container: %w", err)
 	}
 	return nil
 }
@@ -805,7 +765,7 @@ func (m *Manager) List() ([]*Project, error) {
 		}
 
 		info, err := m.docker.InspectContainer(containerName)
-		if err != nil {
+		if err != nil || IsPreviousContainer(containerName, info.Labels["ingot.project.name"]) {
 			continue
 		}
 
@@ -1219,18 +1179,26 @@ func hostUIDRootGroup() string {
 	return fmt.Sprintf("%s:0", u.Uid)
 }
 
-// createContainer creates a new container for the project
+// createContainer creates a new container for the project, pulling or
+// building its image first. It's for a project with no container: one
+// that has one is changed with replace, which keeps the old container
+// until the new one runs.
 func (m *Manager) createContainer(project *Project) error {
+	image, err := m.resolveImage(project)
+	if err != nil {
+		return err
+	}
+	return m.runContainer(project, image)
+}
+
+// runContainer runs the project's container from an image resolveImage
+// has already pulled or built.
+func (m *Manager) runContainer(project *Project, image string) error {
 	networkConfig := config.GetNetworkConfig()
 
 	// Ensure network exists
 	if err := m.docker.CreateNetwork(networkConfig.BridgeName); err != nil {
 		return fmt.Errorf("failed to create network: %w", err)
-	}
-
-	image, err := m.resolveImage(project)
-	if err != nil {
-		return err
 	}
 
 	// Resolve the DNS container's live IP on the internal network rather than
@@ -1339,9 +1307,14 @@ func hostUser() string {
 	return fmt.Sprintf("%s:%s", u.Uid, u.Gid)
 }
 
+// ContainerName is the name of a project's container.
+func ContainerName(projectName string) string {
+	return fmt.Sprintf("ingot_php_%s", projectName)
+}
+
 // getContainerName returns the container name for a project
 func (m *Manager) getContainerName(projectName string) string {
-	return fmt.Sprintf("ingot_php_%s", projectName)
+	return ContainerName(projectName)
 }
 
 // ValidatePHPVersion checks if a PHP version is valid

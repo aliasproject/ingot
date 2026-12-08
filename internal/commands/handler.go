@@ -810,7 +810,14 @@ func (h *Handler) handleStart(args ...string) error {
 	}
 
 	// Setup cleanup function that will be called on any failure
+	//
+	// Only a container this start created is removed: an existing one holds
+	// the project's settings in its labels, so it's left as it is.
+	isNew := proj.Status == "not initialized"
 	cleanupOnFailure := func(reason string) {
+		if !isNew {
+			return
+		}
 		fmt.Printf(utils.Colorize("[CLEANUP]", utils.ColorCyan)+" Cleaning up after failure: %s\n", reason)
 		containerName := fmt.Sprintf("ingot_php_%s", proj.Name)
 
@@ -1475,12 +1482,7 @@ func (h *Handler) handleServerRoot(args []string) error {
 	}
 
 	fmt.Printf(utils.Colorize("[SUCCESS]", utils.ColorGreen)+" Server root changed to %s\n", newServerRoot)
-	if proj.Status == "running" {
-		fmt.Println(utils.Colorize("[RESTARTING]", utils.ColorCyan) + " Restarting container to apply changes...")
-		if err := h.handleRestart(); err != nil {
-			return fmt.Errorf("failed to restart container: %w", err)
-		}
-	} else {
+	if proj.Status != "running" {
 		fmt.Println("Run 'ingot start' to start with the new server root")
 	}
 	return nil
