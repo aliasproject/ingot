@@ -1,0 +1,233 @@
+package project
+
+import (
+	"fmt"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/aliasproject/ingot/internal/docker"
+	"github.com/aliasproject/ingot/internal/utils"
+)
+
+// previousSuffix names a project's old container while a new one replaces
+// it: ingot_php_shop.previous. A name given with --name can't hold a dot,
+// and a container found under it is only touched if its project label
+// matches.
+const previousSuffix = ".previous"
+
+// previousName is the name a container is moved to while it's replaced.
+func previousName(container string) string {
+	return container + previousSuffix
+}
+
+// IsPreviousContainer reports whether name is an old container set aside
+// while its project's container is replaced.
+func IsPreviousContainer(name string) bool {
+	return strings.HasSuffix(name, previousSuffix)
+}
+
+// startCheck is how long a new container has to keep running before it
+// replaces the old one. A container whose command fails at once (a missing
+// binary, a bad mount) exits or restarts well within it.
+var startCheck = 2 * time.Second
+
+// containerOps is what replaceContainer needs from Docker, so the swap can
+// be tested without it.
+type containerOps interface {
+	Inspect(name string) (*docker.ContainerInfo, error)
+	Rename(from, to string) error
+	Stop(name string) error
+	Start(name string) error
+	Remove(name string) error
+	LogTail(name string) string
+	Sleep(d time.Duration)
+}
+
+type dockerOps struct{ c *docker.Client }
+
+func (d dockerOps) Inspect(name string) (*docker.ContainerInfo, error) {
+	return d.c.InspectContainer(name)
+}
+func (d dockerOps) Rename(from, to string) error { return d.c.RenameContainer(from, to) }
+func (d dockerOps) Stop(name string) error       { return d.c.StopContainer(name, 10) }
+func (d dockerOps) Start(name string) error      { return d.c.StartContainer(name) }
+func (d dockerOps) Remove(name string) error     { return d.c.RemoveContainer(name, true) }
+func (d dockerOps) LogTail(name string) string   { return d.c.LogTail(name, 15) }
+func (d dockerOps) Sleep(t time.Duration)        { time.Sleep(t) }
+
+// replace swaps the project's container for a new one with the project's
+// current settings. The image is pulled or built first, while the old
+// container still runs. The old container is then set aside, not removed,
+// until the new one has started; if the new one can't be created or
+// doesn't keep running, it's removed and the old one is put back as it
+// was, with its labels (the only record of the project's settings). With
+// running false, the new container is left stopped.
+func (m *Manager) replace(project *Project, running bool) error {
+	m.prepareBuild(project)
+	image, err := m.resolveImage(project)
+	if err != nil {
+		return err
+	}
+	return replaceContainer(dockerOps{m.docker}, project.Container, running, func() error {
+		return m.runContainer(project, image)
+	})
+}
+
+// replaceContainer replaces the container called name with the one create
+// makes under the same name. See replace.
+func replaceContainer(ops containerOps, name string, running bool, create func() error) error {
+	// A Ctrl-C between setting the old container aside and putting it back
+	// would leave the project without its container, so the swap finishes
+	// first. Ignored signals are inherited, so the docker commands it runs
+	// finish too.
+	signal.Ignore(os.Interrupt, syscall.SIGTERM)
+	defer signal.Reset(os.Interrupt, syscall.SIGTERM)
+
+	old, err := ops.Inspect(name)
+	if err != nil && err != docker.ErrContainerNotFound {
+		return err
+	}
+	if old == nil {
+		// Nothing to keep: create it, and keep a failed one out of the way.
+		if err := create(); err != nil {
+			return err
+		}
+		if err := waitStarted(ops, name); err != nil {
+			ops.Remove(name)
+			return err
+		}
+		return stopIfWanted(ops, name, running)
+	}
+
+	aside := previousName(name)
+	if leftover, err := ops.Inspect(aside); err == nil && leftover != nil {
+		// An earlier swap that was killed outright; the container in place
+		// is newer, so this one goes. One that isn't this project's isn't
+		// Ingot's to remove.
+		project := old.Labels["ingot.project.name"]
+		if project == "" || leftover.Labels["ingot.project.name"] != project {
+			return fmt.Errorf("can't set the old container aside: another container is called %s", aside)
+		}
+		if err := ops.Remove(aside); err != nil {
+			return fmt.Errorf("failed to remove %s, left by an earlier replace: %w", aside, err)
+		}
+	}
+
+	wasRunning := old.State == "running"
+	if err := ops.Rename(name, aside); err != nil {
+		return fmt.Errorf("failed to set the old container aside: %w", err)
+	}
+	if wasRunning {
+		if err := ops.Stop(aside); err != nil {
+			restoreErr := restore(ops, name, aside, wasRunning)
+			return withRestore(fmt.Errorf("failed to stop the old container: %w", err), restoreErr, name, aside)
+		}
+	}
+
+	failed := create()
+	if failed == nil {
+		failed = waitStarted(ops, name)
+	}
+	if failed != nil {
+		ops.Remove(name)
+		restoreErr := restore(ops, name, aside, wasRunning)
+		return withRestore(failed, restoreErr, name, aside)
+	}
+
+	if err := ops.Remove(aside); err != nil {
+		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" The new container is running, but the old one couldn't be removed (%v). Remove it with: docker rm -f %s\n", err, aside)
+	}
+	return stopIfWanted(ops, name, running)
+}
+
+// waitStarted returns an error, naming why and quoting the log, if the
+// container stops or restarts within startCheck of being started.
+func waitStarted(ops containerOps, name string) error {
+	const step = 500 * time.Millisecond
+	for waited := time.Duration(0); ; waited += step {
+		info, err := ops.Inspect(name)
+		if err != nil {
+			return fmt.Errorf("the new container couldn't be checked: %w", err)
+		}
+		if problem := startProblem(info); problem != "" {
+			msg := "the new container " + problem
+			if log := strings.TrimSpace(ops.LogTail(name)); log != "" {
+				msg += ". Its last log lines:\n" + indent(log)
+			}
+			return fmt.Errorf("%s", msg)
+		}
+		if waited >= startCheck {
+			return nil
+		}
+		ops.Sleep(step)
+	}
+}
+
+// startProblem says what's wrong with a container that should be running,
+// or "" if nothing is.
+func startProblem(info *docker.ContainerInfo) string {
+	switch {
+	case info.Status == "restarting" || info.RestartCount > 0:
+		return fmt.Sprintf("keeps restarting (exit code %d)", info.ExitCode)
+	case info.Status != "running":
+		return fmt.Sprintf("stopped right after it started (exit code %d)", info.ExitCode)
+	}
+	return ""
+}
+
+// restore puts the old container back under its own name and, if it was
+// running, starts it again.
+func restore(ops containerOps, name, aside string, wasRunning bool) error {
+	if err := ops.Rename(aside, name); err != nil {
+		return err
+	}
+	if wasRunning {
+		return ops.Start(name)
+	}
+	return nil
+}
+
+// withRestore words the error from a failed swap: what failed, and whether
+// the old container is back.
+func withRestore(failed, restoreErr error, name, aside string) error {
+	if restoreErr != nil {
+		return fmt.Errorf("%w\nThe old container couldn't be put back (%v). It's kept as %s; to put it back, run:\n  docker rm -f %s && docker rename %s %s && docker start %s",
+			failed, restoreErr, aside, name, aside, name, name)
+	}
+	return fmt.Errorf("%w\nThe old container is back as it was, with its settings", failed)
+}
+
+func stopIfWanted(ops containerOps, name string, running bool) error {
+	if running {
+		return nil
+	}
+	if err := ops.Stop(name); err != nil {
+		return fmt.Errorf("failed to stop the new container: %w", err)
+	}
+	return nil
+}
+
+func indent(s string) string {
+	return "    " + strings.ReplaceAll(s, "\n", "\n    ")
+}
+
+// recoverPrevious puts back a project's old container that a swap killed
+// outright left aside, when the project has no other: otherwise the
+// project would look new, and starting it would lose its settings. It
+// reports whether it did.
+func (m *Manager) recoverPrevious(name, container string) bool {
+	aside := previousName(container)
+	info, err := m.docker.InspectContainer(aside)
+	if err != nil || info.Labels["ingot.project.name"] != name {
+		return false
+	}
+	if err := m.docker.RenameContainer(aside, container); err != nil {
+		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" '%s' has no container, but its previous one is kept as %s and couldn't be put back: %v\n", name, aside, err)
+		return false
+	}
+	fmt.Printf(utils.Colorize("[RECOVERED]", utils.ColorCyan)+" Put back the container for '%s', which an interrupted replace left aside\n", name)
+	return true
+}

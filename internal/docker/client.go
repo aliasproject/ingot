@@ -281,6 +281,10 @@ type ContainerInfo struct {
 	CreatedAt  time.Time         `json:"created_at"`
 	StartedAt  time.Time         `json:"started_at"`
 	FinishedAt time.Time         `json:"finished_at,omitempty"`
+	// RestartCount is how many times Docker's restart policy has restarted
+	// the container, and ExitCode its main process's last exit code.
+	RestartCount int `json:"restart_count"`
+	ExitCode     int `json:"exit_code"`
 }
 
 // PortMapping represents a container port mapping
@@ -311,6 +315,7 @@ func (c *Client) InspectContainer(name string) (*ContainerInfo, error) {
 		State struct {
 			Status     string    `json:"Status"`
 			Running    bool      `json:"Running"`
+			ExitCode   int       `json:"ExitCode"`
 			StartedAt  time.Time `json:"StartedAt"`
 			FinishedAt time.Time `json:"FinishedAt"`
 		} `json:"State"`
@@ -327,7 +332,8 @@ func (c *Client) InspectContainer(name string) (*ContainerInfo, error) {
 				HostPort string `json:"HostPort"`
 			} `json:"PortBindings"`
 		} `json:"HostConfig"`
-		Created time.Time `json:"Created"`
+		Created      time.Time `json:"Created"`
+		RestartCount int       `json:"RestartCount"`
 	}
 
 	if err := json.Unmarshal([]byte(output), &containers); err != nil {
@@ -348,6 +354,9 @@ func (c *Client) InspectContainer(name string) (*ContainerInfo, error) {
 		Labels:    container.Config.Labels,
 		CreatedAt: container.Created,
 		StartedAt: container.State.StartedAt,
+
+		RestartCount: container.RestartCount,
+		ExitCode:     container.State.ExitCode,
 	}
 
 	if container.State.Running {
@@ -490,6 +499,21 @@ func (c *Client) RemoveContainer(name string, force bool) error {
 	args = append(args, name)
 
 	return c.Run(args...)
+}
+
+// RenameContainer renames a container. A running one keeps running.
+func (c *Client) RenameContainer(from, to string) error {
+	return c.Run("rename", from, to)
+}
+
+// LogTail returns the last lines of a container's log (stdout and stderr
+// together), or "" if they can't be read.
+func (c *Client) LogTail(name string, lines int) string {
+	out, err := c.RunWithOutput("logs", "--tail", fmt.Sprintf("%d", lines), name)
+	if err != nil {
+		return ""
+	}
+	return out
 }
 
 // ForceRemoveContainer forcefully removes a container, ignoring errors if it doesn't exist
