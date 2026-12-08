@@ -130,12 +130,15 @@ func (m *Manager) refreshIdle(proxyRunning bool) (bool, error) {
 
 // IdleCurrent reports whether no ingot_idle runs an image other than this
 // CLI's. An older waker looks projects up by older names.
-func (m *Manager) IdleCurrent() bool {
+func (m *Manager) IdleCurrent() (bool, error) {
 	info, err := m.docker.InspectContainer(IdleContainer)
 	if errors.Is(err, docker.ErrContainerNotFound) {
-		return true
+		return true, nil
 	}
-	return err == nil && (info.State != "running" || info.Image == config.IdleImage)
+	if err != nil {
+		return false, fmt.Errorf("failed to check %s: %w", IdleContainer, err)
+	}
+	return info.State != "running" || info.Image == config.IdleImage, nil
 }
 
 // StopIdle stops ingot_idle if it's running and returns its name, so a pause

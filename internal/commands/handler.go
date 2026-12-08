@@ -922,7 +922,12 @@ func (h *Handler) handleStart(args ...string) error {
 // an older one looks containers up by the old names only. Every lookup
 // accepts both names, so a container left unrenamed keeps working.
 func (h *Handler) renameOldContainers() {
-	if !h.services.IdleCurrent() {
+	current, err := h.services.IdleCurrent()
+	if err != nil {
+		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Project containers keep their old names, which still work: %v\n", err)
+		return
+	}
+	if !current {
 		fmt.Println(utils.Colorize("[WARNING]", utils.ColorYellow) + " Project containers keep their old names (ingot_php_<name>) until the idle waker runs this version. Run 'ingot global refresh' again.")
 		return
 	}

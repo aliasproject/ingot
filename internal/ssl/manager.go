@@ -746,19 +746,31 @@ func (m *Manager) VhostRepointer() (func(project string) error, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to list the vhosts: %w", err)
 	}
+	// All of a project's vhosts change, or none: on a failure the ones
+	// already written are put back, so they still match the old name the
+	// caller renames the container back to.
 	return func(project string) error {
+		written := map[string]string{} // file -> original content
+		undo := func() {
+			for file, original := range written {
+				m.docker.WriteFileToVolume("ingot_vhosts", file, []byte(original))
+			}
+		}
 		for _, file := range files {
 			if !strings.HasPrefix(file, project+".") {
 				continue
 			}
 			content, err := m.docker.ReadFileFromVolume("ingot_vhosts", file)
 			if err != nil {
+				undo()
 				return fmt.Errorf("failed to read %s: %w", file, err)
 			}
 			if updated := RepointUpstream(content, project); updated != content {
 				if err := m.docker.WriteFileToVolume("ingot_vhosts", file, []byte(updated)); err != nil {
+					undo()
 					return fmt.Errorf("failed to write %s: %w", file, err)
 				}
+				written[file] = content
 			}
 		}
 		return nil
