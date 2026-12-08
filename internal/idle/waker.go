@@ -49,6 +49,14 @@ type Waker struct {
 	// woke records when each container's last wake finished: a project
 	// that compiled for minutes started long ago but only just listened.
 	woke map[string]time.Time
+	// failed records each container's last failed wake, so the reload
+	// after it shows the failure instead of starting another wake.
+	failed map[string]failure
+}
+
+type failure struct {
+	at  time.Time
+	err error
 }
 
 // recentStart is how long after a container starts a failed request is still
@@ -66,6 +74,10 @@ type wake struct {
 }
 
 var errNotReady = errors.New("didn't accept connections in time")
+
+// errExited is a wake whose container stopped again after it was started:
+// the server failed (a compile error, say), and starting it again won't help.
+var errExited = errors.New("stopped while starting")
 
 // StartingHeader marks the "Starting" page, so the page's script can tell it
 // from the app's own response when it checks again.
@@ -132,6 +144,12 @@ func (w *Waker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 
 	switch {
 	case w.inProgress(c.ID) != nil || !c.Running || !w.ready(ctx, c):
+		if err := w.failedWithin(c.ID, recentStart); err != nil {
+			// The Starting page reloads once its check gets anything else,
+			// such as this failure: show it rather than start again.
+			w.wakeFailed(rw, project, err)
+			return
+		}
 		wk := w.wakeFor(c)
 		var hold <-chan time.Time
 		if w.HoldFor > 0 {
@@ -151,26 +169,7 @@ func (w *Waker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		}
 		if err := wk.err; err != nil {
 			w.Log.Printf("waking %s: %v", project, err)
-			// As above, the engine's error stays in the log.
-			// Only start's own wait for the server returns errNotReady. A
-			// Docker call that runs out of time (context.DeadlineExceeded)
-			// means the container may never have run, so it goes with the
-			// refused starts below.
-			if errors.Is(err, errNotReady) {
-				// It started but never listened: the project's own log says why.
-				w.page(rw, pageData{Status: http.StatusGatewayTimeout, Title: "Project didn't start", Project: project, Command: "ingot logs",
-					Detail: fmt.Sprintf("%s %s. Check its logs from the project's folder:", project, errNotReady)})
-			} else {
-				// Docker refused to start it, or didn't answer in time, so the
-				// container may have no log of it: the reason is in this
-				// service's log, from any folder.
-				detail := fmt.Sprintf("Docker couldn't start %s. The idle service's log says why:", project)
-				if errors.Is(err, context.DeadlineExceeded) {
-					detail = fmt.Sprintf("Docker didn't start %s in time. Reload in a moment, or if it still fails, the idle service's log says why:", project)
-				}
-				w.page(rw, pageData{Status: http.StatusGatewayTimeout, Title: "Project didn't start", Command: "ingot logs idle",
-					Detail: detail})
-			}
+			w.wakeFailed(rw, project, err)
 			return
 		}
 	case !c.StartedWithin(recentStart, time.Now()) && !w.wokeWithin(c.ID, recentStart):
@@ -231,11 +230,12 @@ func (w *Waker) wakeFor(c *Container) *wake {
 
 		w.mu.Lock()
 		delete(w.waits, c.ID)
+		w.forgetOld(time.Now())
 		if wk.err == nil {
-			if w.woke == nil {
-				w.woke = make(map[string]time.Time)
-			}
 			w.woke[c.ID] = time.Now()
+			delete(w.failed, c.ID)
+		} else {
+			w.failed[c.ID] = failure{at: time.Now(), err: wk.err}
 		}
 		w.mu.Unlock()
 		close(wk.done)
@@ -243,16 +243,70 @@ func (w *Waker) wakeFor(c *Container) *wake {
 	return wk
 }
 
+// forgetOld drops woke and failed entries older than recentStart, which
+// nothing reads again. Called with w.mu held.
+func (w *Waker) forgetOld(now time.Time) {
+	if w.woke == nil {
+		w.woke = make(map[string]time.Time)
+		w.failed = make(map[string]failure)
+	}
+	for id, at := range w.woke {
+		if now.Sub(at) >= recentStart {
+			delete(w.woke, id)
+		}
+	}
+	for id, f := range w.failed {
+		if now.Sub(f.at) >= recentStart {
+			delete(w.failed, id)
+		}
+	}
+}
+
 // wokeWithin reports whether a wake of container id finished less than d ago.
 func (w *Waker) wokeWithin(id string, d time.Duration) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	at, ok := w.woke[id]
-	if ok && time.Since(at) >= d {
-		delete(w.woke, id) // old news; keeps the map small
-		ok = false
+	return ok && time.Since(at) < d
+}
+
+// failedWithin returns the error of a wake of container id that failed less
+// than d ago, or nil.
+func (w *Waker) failedWithin(id string, d time.Duration) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if f, ok := w.failed[id]; ok && time.Since(f.at) < d {
+		return f.err
 	}
-	return ok
+	return nil
+}
+
+// wakeFailed answers a request whose project's wake failed with err.
+func (w *Waker) wakeFailed(rw http.ResponseWriter, project string, err error) {
+	// The engine's error stays in the log: it carries API paths and
+	// container IDs, and a share's visitors see this page. Only start's own
+	// checks return errNotReady and errExited. A Docker call that runs out
+	// of time (context.DeadlineExceeded) means the container may never have
+	// run, so it goes with the refused starts below.
+	if errors.Is(err, errNotReady) || errors.Is(err, errExited) {
+		// It started but never listened: the project's own log says why.
+		reason := errNotReady
+		if errors.Is(err, errExited) {
+			reason = errExited
+		}
+		w.page(rw, pageData{Status: http.StatusGatewayTimeout, Title: "Project didn't start", Project: project, Command: "ingot logs",
+			Detail: fmt.Sprintf("%s %s. Check its logs from the project's folder:", project, reason)})
+	} else {
+		// Docker refused to start it, or didn't answer in time, so the
+		// container may have no log of it: the reason is in this
+		// service's log, from any folder.
+		detail := fmt.Sprintf("Docker couldn't start %s. The idle service's log says why:", project)
+		if errors.Is(err, context.DeadlineExceeded) {
+			detail = fmt.Sprintf("Docker didn't start %s in time. Reload in a moment, or if it still fails, the idle service's log says why:", project)
+		}
+		w.page(rw, pageData{Status: http.StatusGatewayTimeout, Title: "Project didn't start", Command: "ingot logs idle",
+			Detail: detail})
+	}
 }
 
 // starting answers a request whose project is still waking with a page
@@ -272,6 +326,7 @@ func (w *Waker) start(ctx context.Context, c *Container) error {
 	if err := w.Engine.Start(ctx, c.ID); err != nil {
 		return err
 	}
+	restarted := false
 	for i := 1; ; i++ {
 		if w.ready(ctx, c) {
 			return nil
@@ -283,9 +338,14 @@ func (w *Waker) start(ctx context.Context, c *Container) error {
 		}
 		// A container that was being stopped when the request came in
 		// (by the watcher, or `ingot stop`) still counted as running, so
-		// Start was a no-op. Once the stop finishes, start it for real.
+		// Start was a no-op. Once the stop finishes, start it for real -
+		// once: a container that stops again has exited on its own.
 		if i%10 == 0 {
 			if cur, err := w.Engine.Inspect(ctx, c.ID); err == nil && !cur.Running {
+				if restarted {
+					return errExited
+				}
+				restarted = true
 				if err := w.Engine.Start(ctx, c.ID); err != nil {
 					return err
 				}

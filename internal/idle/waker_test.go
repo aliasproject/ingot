@@ -437,3 +437,53 @@ func TestQuickWakeStillRedirectsWithoutTheStartingPage(t *testing.T) {
 		t.Fatalf("status = %d, want 307", rw.Code)
 	}
 }
+
+// exitsAtOnce makes the fake server crash as soon as it starts, like
+// `laravel dev` on a compile error: never ready, and the container stops.
+func exitsAtOnce(f *fakeEngine) func(context.Context, string) bool {
+	return func(_ context.Context, name string) bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.byID(name).Running = false
+		return false
+	}
+}
+
+func TestContainerThatExitsWhileStartingFailsFast(t *testing.T) {
+	f := newFakeEngine(shop(false))
+	w := newWaker(f)
+	w.WakeTimeout = 10 * time.Second
+	w.Ready = exitsAtOnce(f)
+	begun := time.Now()
+	rw := httptest.NewRecorder()
+	w.ServeHTTP(rw, wakeRequest(http.MethodGet, "/", "shop"))
+	if rw.Code != http.StatusGatewayTimeout || !strings.Contains(rw.Body.String(), "stopped while starting") {
+		t.Fatalf("status = %d, want 504 saying it stopped while starting", rw.Code)
+	}
+	if took := time.Since(begun); took > 5*time.Second {
+		t.Errorf("took %s: a crashed container was restarted until the timeout", took)
+	}
+	if n := f.startCount(); n != 2 {
+		t.Errorf("starts = %d, want 2 (the start, then one retry in case a stop was finishing)", n)
+	}
+}
+
+func TestReloadAfterAFailedWakeShowsTheFailure(t *testing.T) {
+	f := newFakeEngine(shop(false))
+	w := newWaker(f)
+	w.WakeTimeout = 200 * time.Millisecond
+	w.Ready = func(context.Context, string) bool { return false }
+	w.ServeHTTP(httptest.NewRecorder(), wakeRequest(http.MethodGet, "/", "shop"))
+	starts := f.startCount()
+
+	// The Starting page reloads on the failure: the container is now
+	// running but not listening, and Caddy sends the reload here again.
+	rw := httptest.NewRecorder()
+	w.ServeHTTP(rw, wakeRequest(http.MethodGet, "/", "shop"))
+	if rw.Code != http.StatusGatewayTimeout || rw.Header().Get(StartingHeader) != "" {
+		t.Fatalf("reload: status = %d, starting = %q; want the 504 failure page", rw.Code, rw.Header().Get(StartingHeader))
+	}
+	if n := f.startCount(); n != starts {
+		t.Errorf("starts went from %d to %d: the reload started another wake", starts, n)
+	}
+}

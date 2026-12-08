@@ -52,7 +52,11 @@ wake carries on; the page asks for the same URL every two seconds and reloads
 once the project answers. A project gets a minute to start listening, or 20
 minutes for a Laravel for Rust project, whose dev server compiles first (a
 cold debug build takes minutes). Its compile counts as CPU use, so it isn't
-stopped mid-build. With a `307` the browser resends the
+stopped mid-build. If the container stops while it starts (a compile error,
+say), the page says so and points at `ingot logs`, rather than starting it
+again. The Starting page's checks are GETs, so a form POST that woke a slow
+project isn't resent: submit it again once the page has loaded. Other
+clients get the same `503` with `Retry-After: 2`. With a `307` the browser resends the
 original method and body, so a form POST or an API call is resubmitted, not
 turned into a GET. The waker itself only ever sees a bodiless GET. Only
 Caddy's own upstream failures (502, 503, 504) go to the waker, so an app's
