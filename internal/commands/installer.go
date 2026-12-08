@@ -112,21 +112,9 @@ func (i *Installer) configureDatabase() error {
 		return nil
 	}
 
-	// Show proper capitalization
-	dbTypeOptions := []string{"MySQL", "PostgreSQL"}
-	selected := utils.SelectOption("Select database type", dbTypeOptions)
-
-	dbType := "mysql"
-	if selected == "PostgreSQL" {
-		dbType = "postgresql"
-	}
-
-	versions := []string{"8.0"}
-	if dbType == "postgresql" {
-		versions = []string{"16", "15", "14", "13"}
-	}
-
-	dbVersion := utils.SelectOption(fmt.Sprintf("Select %s version", selected), versions)
+	selected := utils.SelectOption("Select database type", []string{"MySQL", "PostgreSQL"})
+	dbType := services.ParseDatabaseType(selected)
+	dbVersion := utils.SelectOption(fmt.Sprintf("Select %s version", selected), services.DatabaseVersions[dbType])
 
 	// Find default port
 	port := "3306"

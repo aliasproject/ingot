@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/aliasproject/ingot/internal/config"
@@ -240,10 +241,16 @@ func (h *Handler) handleDatabaseCommand(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("missing database subcommand. Use: database [add|remove|list]")
 	}
+	for _, arg := range args {
+		if arg == "-h" || arg == "--help" || arg == "help" {
+			printDatabaseUsage()
+			return nil
+		}
+	}
 
 	switch args[0] {
 	case "add":
-		return h.handleDatabaseAdd()
+		return h.handleDatabaseAdd(args[1:])
 
 	case "remove", "rm":
 		return h.handleDatabaseRemove()
@@ -254,6 +261,23 @@ func (h *Handler) handleDatabaseCommand(args []string) error {
 	default:
 		return fmt.Errorf("unknown database command: %s", args[0])
 	}
+}
+
+// printDatabaseUsage prints `ingot database --help`.
+func printDatabaseUsage() {
+	fmt.Printf(`Usage:
+  ingot database add [type] [version]   Add a database service; asks for what you leave out
+  ingot database remove                 Remove a database service (its data is kept)
+  ingot database list                   List database services
+
+Types and versions, newest first:
+  mysql        %s
+  postgresql   %s
+
+Examples:
+  ingot database add                   # Choose from menus
+  ingot database add postgresql 17     # No questions, for scripts
+`, strings.Join(services.DatabaseVersions["mysql"], ", "), strings.Join(services.DatabaseVersions["postgresql"], ", "))
 }
 
 // handleCertCommand handles certificate commands
@@ -1715,28 +1739,35 @@ func (h *Handler) handleDNSSetup() error {
 	return nil
 }
 
-// handleDatabaseAdd adds a database service
-func (h *Handler) handleDatabaseAdd() error {
-	// Show proper capitalization in UI
-	options := []string{"MySQL", "PostgreSQL"}
-	selected := utils.SelectOption("Select database type", options)
+// handleDatabaseAdd adds a database service. args are an optional type and
+// version; whatever is missing is asked for.
+func (h *Handler) handleDatabaseAdd(args []string) error {
+	if len(args) > 2 {
+		return fmt.Errorf("too many arguments. Usage: ingot database add [type] [version]")
+	}
 
-	// Map to internal names and use as database name
-	var dbType, name string
-	if selected == "PostgreSQL" {
-		dbType = "postgresql"
-		name = "postgresql"
+	var dbType string
+	if len(args) > 0 {
+		if dbType = services.ParseDatabaseType(args[0]); dbType == "" {
+			return fmt.Errorf("unknown database type %q: use mysql or postgresql", args[0])
+		}
 	} else {
-		dbType = "mysql"
-		name = "mysql"
+		dbType = services.ParseDatabaseType(utils.SelectOption("Select database type", []string{"MySQL", "PostgreSQL"}))
 	}
+	selected := services.DatabaseDisplayName(dbType)
+	// The database type is also its name (ingot_mysql, ingot_postgresql).
+	name := dbType
 
-	versions := []string{"8.0"}
-	if dbType == "postgresql" {
-		versions = []string{"16", "15", "14", "13"}
+	versions := services.DatabaseVersions[dbType]
+	var version string
+	if len(args) > 1 {
+		version = args[1]
+		if !slices.Contains(versions, version) {
+			return fmt.Errorf("%s %s isn't offered. Choose one of: %s", selected, version, strings.Join(versions, ", "))
+		}
+	} else {
+		version = utils.SelectOption(fmt.Sprintf("Select %s version", selected), versions)
 	}
-
-	version := utils.SelectOption(fmt.Sprintf("Select %s version", selected), versions)
 
 	fmt.Printf(utils.Colorize("[STARTING]", utils.ColorCyan)+" Adding %s '%s' (version %s)...\n", selected, name, version)
 
@@ -2029,7 +2060,7 @@ COMMANDS:
     global status      Show services status
 
   Database:
-    database add       Add a database service
+    database add       Add a database service (type and version optional)
     database remove    Remove a database service
     database list      List database services
 
@@ -2085,7 +2116,7 @@ EXAMPLES:
   ingot exec npm run dev   # Run a command in the container
   ingot shell              # Open shell as your host user
   ingot shell --user=root  # Open shell as root
-  ingot database add       # Add a database
+  ingot database add postgresql 17  # Add PostgreSQL 17, no questions
   ingot pause              # Stop everything, free up all CPU/RAM
   ingot resume             # Bring back exactly what was paused
   ingot doctor             # Diagnose why something isn't working

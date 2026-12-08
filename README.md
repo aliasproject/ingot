@@ -186,7 +186,8 @@ ingot resume
 ### Databases
 
 ```
-ingot database add
+ingot database add                  # Choose the type and version from menus
+ingot database add postgresql 17    # Or name them, with no questions
 ingot database remove
 ingot database list
 ```
@@ -266,7 +267,9 @@ restarts the app (the image is still being built; until it's published, use
 the project's own Dockerfile). Downloaded crates and compiled dependencies
 are kept in the `ingot_cargo_registry`, `ingot_cargo_git` and
 `ingot_cargo_build` volumes, shared by every Laravel for Rust project, so
-recreating a container doesn't mean compiling the framework again.
+recreating a container doesn't mean compiling the framework again. Because
+the build folder is shared, Cargo lets one project compile at a time: if two
+rebuild at once, the second waits for the first.
 
 Whichever image it runs, Ingot sets `SERVER_HOST=0.0.0.0` and
 `SERVER_PORT=80`, which the app reads ahead of its `.env`, and
@@ -402,7 +405,7 @@ INGOT_IDLE_TIMEOUT           Stop projects idle this long, e.g. 30m, 2h, or
 
 - **PHP:** 8.5, 8.4 (default), 8.3, 8.2, 8.1, 8.0, 7.4
 - **MySQL:** 8.0
-- **PostgreSQL:** 16, 15, 14, 13
+- **PostgreSQL:** 17, 16, 15, 14, 13
 
 ## Building from source
 

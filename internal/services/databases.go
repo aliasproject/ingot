@@ -31,6 +31,35 @@ const (
 	removedMarker = ".ingot-removed"
 )
 
+// DatabaseVersions lists the versions `ingot database add` offers for each
+// type, newest first. PostgreSQL 18 isn't here: its
+// image keeps data under /var/lib/postgresql/18 and refuses the
+// /var/lib/postgresql/data mount generateComposeConfig gives it.
+var DatabaseVersions = map[string][]string{
+	"mysql":      {"8.0"},
+	"postgresql": {"17", "16", "15", "14", "13"},
+}
+
+// ParseDatabaseType turns what a user typed (mysql, postgresql, postgres,
+// pgsql, any case) into a database type, or "" if it isn't one.
+func ParseDatabaseType(s string) string {
+	switch strings.ToLower(s) {
+	case "mysql":
+		return "mysql"
+	case "postgresql", "postgres", "pgsql":
+		return "postgresql"
+	}
+	return ""
+}
+
+// DatabaseDisplayName is how output names a database type.
+func DatabaseDisplayName(dbType string) string {
+	if dbType == "postgresql" {
+		return "PostgreSQL"
+	}
+	return "MySQL"
+}
+
 // databaseVolume matches the volumes generateComposeConfig names
 // ingot_<name>-<version>; the name is the database type.
 var databaseVolume = regexp.MustCompile(`^ingot_(mysql|postgresql)-([0-9][0-9A-Za-z.]*)$`)
