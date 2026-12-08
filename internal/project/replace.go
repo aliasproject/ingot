@@ -172,10 +172,13 @@ func replaceContainer(ops containerOps, name string, running bool, create func()
 		}
 	}
 	if err := ops.Rename(name, aside); err != nil {
+		err = fmt.Errorf("failed to set the old container aside: %w", err)
 		if wasRunning {
-			ops.Start(name)
+			if startErr := ops.Start(name); startErr != nil {
+				err = fmt.Errorf("%w. It's unchanged but stopped, and didn't start again (%v). Start it with: docker start %s", err, startErr, name)
+			}
 		}
-		return fmt.Errorf("failed to set the old container aside: %w", err)
+		return err
 	}
 	if err := ops.Stop(aside); err != nil {
 		restoreErr := restore(ops, name, aside, wasRunning)
