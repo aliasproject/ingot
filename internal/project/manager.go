@@ -150,7 +150,7 @@ func (m *Manager) GetCurrentProject() (*Project, error) {
 	if err == nil && !labelled {
 		// The container named for this folder wasn't started from it.
 		if owner := otherFolder(info.Labels[pathLabel], cwd, name != found); owner != "" {
-			return nil, fmt.Errorf("'%s' is the project in %s, a different folder. Remove it there first ('ingot remove'), or give this folder's project another name ('ingot start --name <name>')", name, owner)
+			return nil, fmt.Errorf("'%s' is the project in %s. Remove it there first ('ingot remove'), or give this folder's project another name ('ingot start --name <name>')", name, owner)
 		}
 	}
 	if err != nil {

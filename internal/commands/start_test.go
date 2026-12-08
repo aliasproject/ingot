@@ -114,6 +114,7 @@ func TestTakeNameFlag(t *testing.T) {
 		{[]string{"--name", "a", "--name", "b"}, "b", nil, false},
 		{[]string{"--name"}, "", nil, true},
 		{[]string{"--name="}, "", nil, true},
+		{[]string{"--name", ""}, "", nil, true},
 	}
 	for _, c := range cases {
 		name, rest, err := takeNameFlag(c.args)

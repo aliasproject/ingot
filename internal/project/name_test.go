@@ -87,7 +87,7 @@ func TestOtherFolder(t *testing.T) {
 		{"started from a folder since moved", filepath.Join(root, "gone", "server"), other, false, ""},
 		{"started from a folder that can't be checked", unreadable, other, false, unreadable},
 		{"no path label, folder name", "", other, false, ""},
-		{"no path label, --name", "", other, true, "another folder"},
+		{"no path label, --name", "", other, true, "another folder (an older Ingot's)"},
 	}
 	for _, c := range cases {
 		if got := otherFolder(c.started, c.cwd, c.explicit); got != c.want {

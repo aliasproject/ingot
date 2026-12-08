@@ -888,6 +888,9 @@ func takeNameFlag(args []string) (name string, rest []string, err error) {
 				return "", nil, fmt.Errorf("--name needs a project name, for example: ingot start --name myapp")
 			}
 			name = args[i+1]
+			if name == "" {
+				return "", nil, fmt.Errorf("--name needs a project name, for example: ingot start --name myapp")
+			}
 			i++
 		case strings.HasPrefix(a, "--name="):
 			name = strings.TrimPrefix(a, "--name=")

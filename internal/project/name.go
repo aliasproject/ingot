@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+
+	"github.com/aliasproject/ingot/internal/docker"
 )
 
 // pathLabel records the folder a project container was started from. A
@@ -39,24 +41,36 @@ func (m *Manager) UseName(name string) error {
 }
 
 // projectNameAt returns the name of the project started from dir: the name
-// on a container whose path label is dir, else the folder's name. labelled
-// says it came from a container.
+// on a container whose path label is dir (or dir with symlinks resolved,
+// for a project started through the other path), else the folder's name.
+// labelled says it came from a container.
 func (m *Manager) projectNameAt(dir string) (name string, labelled bool, err error) {
-	containers, err := m.docker.ListContainers("label=" + pathLabel + "=" + dir)
-	if err != nil {
-		return "", false, fmt.Errorf("failed to look for this folder's project: %w", err)
+	paths := []string{dir}
+	if real, err := filepath.EvalSymlinks(dir); err == nil && real != dir {
+		paths = append(paths, real)
 	}
 	var names []string
-	for _, c := range containers {
-		if c == "" {
-			continue
-		}
-		info, err := m.docker.InspectContainer(c)
+	for _, p := range paths {
+		containers, err := m.docker.ListContainers("label=" + pathLabel + "=" + p)
 		if err != nil {
-			continue
+			return "", false, fmt.Errorf("failed to look for this folder's project: %w", err)
 		}
-		if n := info.Labels["ingot.project.name"]; n != "" {
-			names = append(names, n)
+		for _, c := range containers {
+			if c == "" {
+				continue
+			}
+			info, err := m.docker.InspectContainer(c)
+			if errors.Is(err, docker.ErrContainerNotFound) {
+				continue // removed since the listing
+			}
+			if err != nil {
+				// Guessing the folder's name instead could start a second
+				// project next to this one.
+				return "", false, fmt.Errorf("failed to look for this folder's project: %w", err)
+			}
+			if n := info.Labels["ingot.project.name"]; n != "" {
+				names = append(names, n)
+			}
 		}
 	}
 	name, labelled = pickProjectName(filepath.Base(dir), names)
@@ -105,7 +119,7 @@ func otherFolder(started, cwd string, explicit bool) string {
 		return ""
 	case started == "":
 		if explicit {
-			return "another folder"
+			return "another folder (an older Ingot's)"
 		}
 		return ""
 	}
