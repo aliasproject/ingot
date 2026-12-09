@@ -305,21 +305,35 @@ const BuildArgEnvPrefix = "INGOT_BUILD_ARG_"
 // SecretBuildArgFromEnv returns INGOT_BUILD_ARG_<KEY>, or "". The key is
 // upper-cased, since IsSecretBuildArg matches names in any case.
 func SecretBuildArgFromEnv(key string) string {
-	return os.Getenv(BuildArgEnvPrefix + strings.ToUpper(key))
+	value, _ := SecretBuildArgEnv(key)
+	return value
+}
+
+// SecretBuildArgEnv is SecretBuildArgFromEnv, with whether the variable is
+// set at all: set but empty means "build without it".
+func SecretBuildArgEnv(key string) (string, bool) {
+	return os.LookupEnv(BuildArgEnvPrefix + strings.ToUpper(key))
 }
 
 // resolveBuildArgs fills in secret build args that have no value (because
 // the label only kept their names) from INGOT_BUILD_ARG_<KEY>, or else by
 // asking, the same way promptForBuildArgs did when the project was first set
-// up. A blank answer builds without the arg, with a warning.
-func resolveBuildArgs(args map[string]string) map[string]string {
+// up. A blank answer builds without the arg, with a warning. Without a
+// terminal it fails, naming the variable to set.
+func resolveBuildArgs(args map[string]string) (map[string]string, error) {
 	resolved := make(map[string]string, len(args))
 	for _, key := range slices.Sorted(maps.Keys(args)) {
 		value := args[key]
 		if value == "" && IsSecretBuildArg(key) {
-			value = SecretBuildArgFromEnv(key)
-			if value == "" {
-				value = utils.GetInput(fmt.Sprintf("  %s for the image build (not saved; set %s%s to skip this prompt): ", key, BuildArgEnvPrefix, strings.ToUpper(key)))
+			var set bool
+			value, set = SecretBuildArgEnv(key)
+			if value == "" && !set {
+				var err error
+				env := BuildArgEnvPrefix + strings.ToUpper(key)
+				value, err = utils.Ask(fmt.Sprintf("  %s for the image build (not saved; set %s to skip this prompt): ", key, env), env+"=<value> in the environment (empty to build without it)")
+				if err != nil {
+					return nil, err
+				}
 			}
 			if value == "" {
 				fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Building without %s\n", key)
@@ -329,7 +343,7 @@ func resolveBuildArgs(args map[string]string) map[string]string {
 			resolved[key] = value
 		}
 	}
-	return resolved
+	return resolved, nil
 }
 
 // splitBuildArgs separates secret build args, which docker.Client.BuildImage
@@ -1006,13 +1020,18 @@ func (m *Manager) needsBuild(project *Project) bool {
 // prepareBuild collects secret build-arg values (which may prompt) before a
 // caller removes the old container, so a Ctrl-C or blank answer can't leave
 // the project with no container. A no-op unless createContainer will build.
-func (m *Manager) prepareBuild(project *Project) {
+func (m *Manager) prepareBuild(project *Project) error {
 	if project.buildArgValues == nil && m.needsBuild(project) {
+		values, err := resolveBuildArgs(project.BuildArgs)
+		if err != nil {
+			return err
+		}
 		// Pin the decision, so resolveImage builds with these values even
 		// if its own needsBuild check would now disagree.
 		project.rebuildImage = true
-		project.buildArgValues = resolveBuildArgs(project.BuildArgs)
+		project.buildArgValues = values
 	}
+	return nil
 }
 
 // resolveImage figures out which image a project's container should run,
@@ -1046,7 +1065,11 @@ func (m *Manager) resolveImage(project *Project) (string, error) {
 			}
 			values := project.buildArgValues
 			if values == nil {
-				values = resolveBuildArgs(project.BuildArgs)
+				resolved, err := resolveBuildArgs(project.BuildArgs)
+				if err != nil {
+					return "", err
+				}
+				values = resolved
 			}
 			plain, secret := splitBuildArgs(values)
 			if err := m.docker.BuildImage(&docker.BuildConfig{

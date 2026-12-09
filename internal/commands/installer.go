@@ -84,7 +84,19 @@ func (i *Installer) Install() error {
 	}
 
 	// Step 7: Optional - Install CA certificate
-	if utils.PromptYesNo("\nInstall CA certificate to system?") {
+	// Optional too, and needs sudo: without a terminal (and no --yes) it's
+	// skipped with a note rather than failing the whole install.
+	fmt.Println()
+	installCA := false
+	if utils.AssumeYes || utils.StdinIsTerminal() {
+		var err error
+		if installCA, err = utils.Confirm("Install CA certificate to system?"); err != nil {
+			return err
+		}
+	} else {
+		fmt.Println("  CA certificate not installed (no terminal): run 'ingot cert install' to trust *.test")
+	}
+	if installCA {
 		if err := i.ssl.InstallCertificate(); err != nil {
 			utils.PrintWarning("Failed to install certificate: " + err.Error())
 		}
@@ -110,14 +122,32 @@ func (i *Installer) createDirectories() error {
 
 // configureDatabase asks user about database preferences
 func (i *Installer) configureDatabase() error {
-	if !utils.PromptYesNo("Would you like to include a database service?") {
+	// Optional, and `ingot database add <type> <version>` does it any
+	// time, so without a terminal (or with --yes, which answers
+	// confirmations, not which database) it's skipped rather than failing
+	// the install.
+	if utils.AssumeYes || !utils.StdinIsTerminal() {
+		fmt.Println("  Database service skipped: add one any time with 'ingot database add <type> <version>'")
+		return nil
+	}
+	include, err := utils.Confirm("Would you like to include a database service?")
+	if err != nil {
+		return err
+	}
+	if !include {
 		fmt.Println("  Database service skipped")
 		return nil
 	}
 
-	selected := utils.SelectOption("Select database type", []string{"MySQL", "PostgreSQL"})
+	selected, err := utils.Choose("Select database type", []string{"MySQL", "PostgreSQL"}, "nothing: skip it, then run ingot database add <type> <version>")
+	if err != nil {
+		return err
+	}
 	dbType := services.ParseDatabaseType(selected)
-	dbVersion := utils.SelectOption(fmt.Sprintf("Select %s version", selected), services.DatabaseVersions[dbType])
+	dbVersion, err := utils.Choose(fmt.Sprintf("Select %s version", selected), services.DatabaseVersions[dbType], "nothing: skip it, then run ingot database add <type> <version>")
+	if err != nil {
+		return err
+	}
 
 	// Find default port
 	port := "3306"

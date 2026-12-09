@@ -397,6 +397,25 @@ itself and can't be set with `ingot env set`. In a Laravel for Rust project,
 the reserved ones are `SERVER_HOST`, `SERVER_PORT` and `PORT`, and in an app
 in another language, only `PORT`.
 
+## Without a terminal
+
+Every question Ingot asks has a flag or argument, so scripts and agents
+never type. Without a terminal on stdin, a question with no answer fails
+with an error naming the flag, rather than guessing:
+
+```bash
+ingot start 8.4 --server-root /app/public          # a new PHP project
+ingot start --image pull:node:22 --port 3000 --mount workdir   # an app
+ingot start --image dockerfile --build-arg APP_ENV=dev  # NAME= skips one
+ingot remove --yes
+ingot database remove mysql --yes
+```
+
+`--yes` (or `INGOT_ASSUME_YES=1`) answers yes/no confirmations. Pass
+secrets as `INGOT_BUILD_ARG_<NAME>` in the environment rather than with
+`--build-arg`, which shows in `ps` and shell history; an empty value builds
+without the arg.
+
 ## Environment variables
 
 Ingot has no config file — these are the only settings, read from your
@@ -426,6 +445,7 @@ INGOT_NAMESPACE              Run a separate Ingot beside the real one, for
                              tests: see below
 INGOT_IDLE_IMAGE             Run the idle waker from this image instead of
                              the release's
+INGOT_ASSUME_YES             1 answers yes/no confirmations, like --yes
 ```
 
 ### Running a second Ingot for tests (INGOT_NAMESPACE)
