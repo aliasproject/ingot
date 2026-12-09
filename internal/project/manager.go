@@ -989,8 +989,13 @@ type ProjectStatus struct {
 }
 
 // localBuildImage is a Dockerfile project's image tag, mirroring
-// production's local/{site}:latest convention.
+// production's local/{site}:latest convention. With INGOT_NAMESPACE the
+// tag carries the namespace, so a test run's build never replaces the
+// image a real project of the same name runs.
 func localBuildImage(project *Project) string {
+	if config.Namespace() != "" {
+		return fmt.Sprintf("local/%s:latest", config.Name(project.Name))
+	}
 	return fmt.Sprintf("local/%s:latest", project.Name)
 }
 
@@ -1090,7 +1095,7 @@ func (m *Manager) resolveImage(project *Project) (string, error) {
 func (m *Manager) ImageReference(project *Project) string {
 	if project.ImageType == "custom" {
 		if project.ImageSource == "build" {
-			return fmt.Sprintf("local/%s:latest", project.Name)
+			return localBuildImage(project)
 		}
 		return project.ImageURL
 	}
@@ -1214,7 +1219,7 @@ func (m *Manager) runContainer(project *Project, image string) error {
 	if dnsIP, err := m.docker.GetContainerIP(config.DNSContainer(), networkConfig.BridgeName); err == nil && dnsIP != "" {
 		dnsServers = []string{dnsIP, "1.1.1.1", "8.8.8.8"}
 	} else {
-		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Could not resolve ingot_dns IP (%v); falling back to public DNS. .test domains will not resolve.\n", err)
+		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Could not resolve %s IP (%v); falling back to public DNS. .test domains will not resolve.\n", config.DNSContainer(), err)
 	}
 
 	// Inject the project's user env vars (`ingot env set`) the same way

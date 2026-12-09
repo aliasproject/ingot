@@ -450,10 +450,15 @@ INGOT_ASSUME_YES             1 answers yes/no confirmations, like --yes
 `INGOT_NAMESPACE=e2e` gives everything Ingot makes its own names:
 `ingot-e2e_proxy`, `ingot-e2e_project_<name>`, the `ingot-e2e_vhosts`
 volume, the `ingot-e2e_internal` network and the `ingot-e2e` compose
-project. Every container, volume and network it creates carries the label
-`ingot.namespace=e2e`, and every command, the idle waker included, only
-lists, stops, renames or removes names in its own namespace. An Ingot with
-no namespace never touches a namespaced one's containers either.
+project, and the image a Dockerfile project builds is tagged
+`local/ingot-e2e_<name>`. Every lasting container, volume and network it
+creates carries the label `ingot.namespace=e2e` (short-lived `docker run
+--rm` helpers don't, but the volumes they create do), and every command,
+the idle waker included, only lists, stops, renames or removes names in its
+own namespace. An Ingot with no namespace never touches a namespaced one's
+containers either, once its waker runs this version: an older `ingot_idle`
+stops any idle project container, so run `ingot global refresh` on the
+real setup after updating, before a namespaced run.
 
 The namespace is 1-32 lowercase letters, digits and dashes. Set the host
 ports above too, so the second Ingot doesn't clash with the first:

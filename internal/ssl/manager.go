@@ -309,15 +309,13 @@ func (m *Manager) updateVhostToHTTP(projectName string) error {
 
 // GenerateCertificate generates a certificate for a domain
 func (m *Manager) GenerateCertificate(domain string) error {
-	// Run openssl container to generate certificate with output
-	cmd := exec.Command("docker", "run", "--rm",
+	// Through the client, so a namespaced certs volume it creates gets
+	// the namespace label, and tests reach the fake docker.
+	if _, err := m.docker.RunWithOutput("run", "--rm",
 		"-e", "DOMAIN="+domain,
 		"-v", config.CertsVolume()+":/certificates",
-		config.OpensslImage)
-
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("certificate generation failed: %w\nOutput: %s", err, string(output))
+		config.OpensslImage); err != nil {
+		return fmt.Errorf("certificate generation failed: %w", err)
 	}
 
 	if err := m.fixCertPermissions(domain); err != nil {
