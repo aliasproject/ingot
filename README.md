@@ -397,6 +397,15 @@ itself and can't be set with `ingot env set`. In a Laravel for Rust project,
 the reserved ones are `SERVER_HOST`, `SERVER_PORT` and `PORT`, and in an app
 in another language, only `PORT`.
 
+## Scripts and agents
+
+`--json` prints one JSON document on stdout instead of text, for `status`,
+`list`, `database list`, `share list`, `idle`, `env list`, `doctor` and
+`version` (`ingot status --json`, or `ingot --json status`). Anything else
+the command prints goes to stderr, so stdout always parses. Output has no
+colour when stdout isn't a terminal or `NO_COLOR` is set. `ingot logs
+--no-follow --tail 100` prints the last 100 lines and exits.
+
 ## Without a terminal
 
 Every question Ingot asks has a flag or argument, so scripts and agents

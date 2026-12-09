@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 
 	ingotconfig "github.com/aliasproject/ingot/internal/config"
 )
@@ -496,13 +497,45 @@ const (
 	ColorWhite  Color = "\033[97m"
 )
 
-// Colorize adds color to a string
-func Colorize(s string, color Color) string {
-	if runtime.GOOS == "windows" {
-		// Windows terminal might not support ANSI colors
-		return s
-	}
+// colorOn caches whether Colorize adds colour; colorOverride, when set,
+// wins (DisableColor, tests).
+var (
+	colorOnce     sync.Once
+	colorOn       bool
+	colorOverride *bool
+)
 
+// colorWanted reports whether output should be coloured: not on Windows
+// (its terminals may not take ANSI codes), not when NO_COLOR is set
+// (https://no-color.org), and not when stdout isn't a terminal, so a pipe,
+// a file or an agent reading the output gets plain text.
+func colorWanted(goos string, noColor string, stdout *os.File) bool {
+	if goos == "windows" || noColor != "" || stdout == nil {
+		return false
+	}
+	info, err := stdout.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
+// DisableColor turns colour off for the rest of the run, as --json does.
+func DisableColor() {
+	off := false
+	colorOverride = &off
+}
+
+// Colorize adds color to a string when the output is a terminal (see
+// colorWanted).
+func Colorize(s string, color Color) string {
+	if colorOverride != nil {
+		if !*colorOverride {
+			return s
+		}
+	} else {
+		colorOnce.Do(func() { colorOn = colorWanted(runtime.GOOS, os.Getenv("NO_COLOR"), os.Stdout) })
+		if !colorOn {
+			return s
+		}
+	}
 	return string(color) + s + string(ColorReset)
 }
 

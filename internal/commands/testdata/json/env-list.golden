@@ -1,0 +1,7 @@
+{
+  "project": "blog",
+  "env": {
+    "APP_DEBUG": "true",
+    "DB_HOST": "ingot_mysql"
+  }
+}

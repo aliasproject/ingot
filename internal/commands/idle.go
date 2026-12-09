@@ -28,6 +28,9 @@ func (h *Handler) handleIdle(args []string) error {
 		return fmt.Errorf("project not initialized. Run 'ingot start' first")
 	}
 
+	if len(args) == 0 && h.json {
+		return h.emit(h.idleJSON(proj.Name, proj.Idle))
+	}
 	if len(args) == 0 {
 		fmt.Printf("%s: %s\n", proj.Name, h.describeIdle(proj.Idle))
 		if !h.docker.IsContainerRunning(services.IdleContainer()) {
@@ -52,8 +55,24 @@ func (h *Handler) handleIdle(args []string) error {
 	if err := h.projects.SetIdle(setting); err != nil {
 		return err
 	}
+	if h.json {
+		return h.emit(h.idleJSON(proj.Name, setting))
+	}
 	fmt.Printf(utils.Colorize("[SUCCESS]", utils.ColorGreen)+" %s: %s\n", proj.Name, h.describeIdle(setting))
 	return nil
+}
+
+// idleJSON is `ingot idle --json`: the project's setting against the
+// running waker's timeout.
+func (h *Handler) idleJSON(name, setting string) idleJSON {
+	global, _ := h.services.IdleTimeoutSetting()
+	return idleJSON{
+		Project:       name,
+		Setting:       setting,
+		GlobalTimeout: global,
+		Description:   project.DescribeIdle(setting, global),
+		WakerRunning:  h.docker.IsContainerRunning(services.IdleContainer()),
+	}
 }
 
 // wakeForCommand starts the current project if it's asleep, for commands

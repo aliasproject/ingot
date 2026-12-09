@@ -129,6 +129,13 @@ func (h *Handler) handleShareList() error {
 	if err != nil {
 		return fmt.Errorf("failed to list shares: %w", err)
 	}
+	if h.json {
+		out := sharesJSON{Shares: []shareJSON{}}
+		for _, sh := range shares {
+			out.Shares = append(out.Shares, *toShareJSON(sh, h.share.TunnelRunning(sh)))
+		}
+		return h.emit(out)
+	}
 
 	if len(shares) == 0 {
 		fmt.Println("No projects are shared. Run 'ingot share' in a project to share it")

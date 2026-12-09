@@ -1,0 +1,30 @@
+{
+  "version": "<version>",
+  "checks": [
+    {
+      "section": "DOCKER",
+      "status": "ok",
+      "message": "Docker daemon responding (server 29.0.0)"
+    },
+    {
+      "section": "SERVICES",
+      "status": "warn",
+      "message": "ingot_idle isn't running",
+      "fix": "ingot global start"
+    },
+    {
+      "section": "SERVICES",
+      "status": "fail",
+      "message": "ingot_proxy is not running",
+      "fix": "ingot global restart"
+    },
+    {
+      "section": "SERVICES",
+      "status": "info",
+      "message": "2 projects"
+    }
+  ],
+  "passed": 1,
+  "warnings": 1,
+  "failed": 1
+}

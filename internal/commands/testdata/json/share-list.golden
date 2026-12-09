@@ -1,0 +1,18 @@
+{
+  "shares": [
+    {
+      "project": "blog",
+      "url": "https://abc.trycloudflare.com",
+      "mode": "quick",
+      "auth": false,
+      "tunnel_running": true
+    },
+    {
+      "project": "shop",
+      "url": "https://shop.example.com",
+      "mode": "named",
+      "auth": true,
+      "tunnel_running": false
+    }
+  ]
+}

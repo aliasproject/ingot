@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -29,39 +30,84 @@ const doctorProbeImage = "ghcr.io/aliasproject/dns:latest"
 
 // doctorReport tallies check results and renders them in the same
 // bracket-prefixed style as the rest of the CLI. Each failing check carries
-// a concrete fix so the report is actionable, not just descriptive.
+// a concrete fix so the report is actionable, not just descriptive. Every
+// line is also kept in checks, for --json; quiet stops the printing.
 type doctorReport struct {
 	passed, warned, failed int
+	quiet                  bool
+	current                string
+	checks                 []doctorCheck
+}
+
+func (r *doctorReport) printf(format string, args ...interface{}) {
+	if !r.quiet {
+		fmt.Printf(format, args...)
+	}
+}
+
+func (r *doctorReport) record(status, msg, fix string) {
+	r.checks = append(r.checks, doctorCheck{Section: r.current, Status: status, Message: msg, Fix: fix})
 }
 
 func (r *doctorReport) section(title string) {
-	fmt.Printf("\n%s\n", utils.Colorize("["+title+"]", utils.ColorCyan))
+	r.current = title
+	r.printf("\n%s\n", utils.Colorize("["+title+"]", utils.ColorCyan))
 }
 
 func (r *doctorReport) ok(format string, args ...interface{}) {
 	r.passed++
-	fmt.Printf("  %s   %s\n", utils.Colorize("[OK]", utils.ColorGreen), fmt.Sprintf(format, args...))
+	msg := fmt.Sprintf(format, args...)
+	r.record("ok", msg, "")
+	r.printf("  %s   %s\n", utils.Colorize("[OK]", utils.ColorGreen), msg)
 }
 
 // info prints a neutral line that isn't a check and doesn't affect the tally.
 func (r *doctorReport) info(format string, args ...interface{}) {
-	fmt.Printf("  %s   %s\n", utils.Colorize("[--]", utils.ColorGray), fmt.Sprintf(format, args...))
+	msg := fmt.Sprintf(format, args...)
+	r.record("info", msg, "")
+	r.printf("  %s   %s\n", utils.Colorize("[--]", utils.ColorGray), msg)
 }
 
 func (r *doctorReport) warn(msg, fix string) {
 	r.warned++
-	fmt.Printf("  %s %s\n", utils.Colorize("[WARN]", utils.ColorYellow), msg)
+	r.record("warn", msg, fix)
+	r.printf("  %s %s\n", utils.Colorize("[WARN]", utils.ColorYellow), msg)
 	if fix != "" {
-		fmt.Printf("         fix: %s\n", fix)
+		r.printf("         fix: %s\n", fix)
 	}
 }
 
 func (r *doctorReport) fail(msg, fix string) {
 	r.failed++
-	fmt.Printf("  %s %s\n", utils.Colorize("[FAIL]", utils.ColorRed), msg)
+	r.record("fail", msg, fix)
+	r.printf("  %s %s\n", utils.Colorize("[FAIL]", utils.ColorRed), msg)
 	if fix != "" {
-		fmt.Printf("         fix: %s\n", fix)
+		r.printf("         fix: %s\n", fix)
 	}
+}
+
+// json returns the report as `ingot doctor --json` prints it.
+func (r *doctorReport) json() doctorJSON {
+	checks := r.checks
+	if checks == nil {
+		checks = []doctorCheck{}
+	}
+	return doctorJSON{Version: config.Version, Checks: checks, Passed: r.passed, Warnings: r.warned, Failed: r.failed}
+}
+
+// finish prints the summary, or with --json the whole report to out, and
+// fails when a check failed.
+func (r *doctorReport) finish(out io.Writer) error {
+	if out == nil {
+		return r.summary()
+	}
+	if err := writeJSON(out, r.json()); err != nil {
+		return err
+	}
+	if r.failed > 0 {
+		return fmt.Errorf("%d check(s) failed", r.failed)
+	}
+	return nil
 }
 
 func (r *doctorReport) summary() error {
@@ -87,9 +133,15 @@ func doctorHeader() {
 // DoctorWithoutDocker is the report main() prints when the Docker client
 // itself can't be built - every other check depends on Docker, so there's
 // nothing else worth probing until that's fixed.
-func DoctorWithoutDocker(dockerErr error) {
-	doctorHeader()
-	r := &doctorReport{}
+//
+// With asJSON it prints the report as `ingot doctor --json` does.
+func DoctorWithoutDocker(dockerErr error, asJSON bool) {
+	r := &doctorReport{quiet: asJSON}
+	if asJSON {
+		utils.DisableColor()
+	} else {
+		doctorHeader()
+	}
 	r.section("DOCKER")
 	if _, err := exec.LookPath("docker"); err != nil {
 		r.fail("docker binary not found in PATH", "install Docker (https://docs.docker.com/get-docker/) and make sure 'docker' is on your PATH")
@@ -97,6 +149,10 @@ func DoctorWithoutDocker(dockerErr error) {
 		r.fail(fmt.Sprintf("Docker socket not accessible: %v", dockerErr), dockerFixFor(dockerErr))
 	} else {
 		r.fail(fmt.Sprintf("Docker daemon not reachable: %v", dockerErr), dockerFix())
+	}
+	if asJSON {
+		writeJSON(os.Stdout, r.json())
+		return
 	}
 	r.summary()
 }
@@ -169,8 +225,10 @@ func dockerFix() string {
 // pass/warn/fail line for each, with a fix for anything that isn't OK.
 // It's read-only: nothing is started, pulled, or changed.
 func (h *Handler) handleDoctor() error {
-	doctorHeader()
-	r := &doctorReport{}
+	r := &doctorReport{quiet: h.json}
+	if !h.json {
+		doctorHeader()
+	}
 
 	h.doctorDocker(r)
 	h.doctorInstall(r)
@@ -182,6 +240,9 @@ func (h *Handler) handleDoctor() error {
 	h.doctorShare(r)
 	h.doctorIdle(r)
 
+	if h.json {
+		return r.finish(h.jsonOut)
+	}
 	return r.summary()
 }
 

@@ -1,0 +1,18 @@
+{
+  "version": "<version>",
+  "installed": false,
+  "binary": "/usr/local/bin/ingot",
+  "services": [],
+  "project": null,
+  "link": {
+    "project": "vite",
+    "port": "5173",
+    "path": "/home/dev/vite",
+    "url": "https://vite.test",
+    "app_running": false
+  },
+  "network": {
+    "host_ip": "",
+    "dns_port": "5354"
+  }
+}
