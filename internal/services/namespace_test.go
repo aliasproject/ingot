@@ -138,3 +138,13 @@ func TestDatabaseVolumesAreNamespaced(t *testing.T) {
 		t.Errorf("candidateVolumes = %v, want only the namespace's", got)
 	}
 }
+
+func TestRedirectNamesANonStandardHTTPSPort(t *testing.T) {
+	if got := baseCaddyfile("443"); !strings.Contains(got, "redir https://{host}{uri} 308") {
+		t.Errorf("on 443 the redirect changed:\n%s", got)
+	}
+	got := baseCaddyfile("8443")
+	if !strings.Contains(got, "redir https://{host}:8443{uri} 308") || strings.Contains(got, "redir https://{host}{uri}") {
+		t.Errorf("on 8443 the redirect doesn't name the port:\n%s", got)
+	}
+}

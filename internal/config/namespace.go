@@ -21,8 +21,9 @@ import (
 // run's containers either.
 const NamespaceEnv = "INGOT_NAMESPACE"
 
-// NamespaceLabel is on every container, volume and network a namespaced
-// Ingot creates; its value is the namespace.
+// NamespaceLabel is on every lasting container, volume and network a
+// namespaced Ingot creates (not on `docker run --rm` helpers, though the
+// volumes they create get it); its value is the namespace.
 const NamespaceLabel = "ingot.namespace"
 
 // namespacePattern keeps a namespace valid in container, volume, network and

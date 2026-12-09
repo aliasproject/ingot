@@ -104,7 +104,7 @@ func (m *Manager) ReadLink(project string) (*Link, error) {
 	}
 	l := parseLink(project, content)
 	if l == nil {
-		return nil, fmt.Errorf("%w: %s in the ingot_vhosts volume. Run 'ingot link <port>' in the %s folder to rewrite it, or 'ingot unlink' to remove it", ErrLinkUnreadable, project+LinkVhostSuffix, project)
+		return nil, fmt.Errorf("%w: %s in the %s volume. Run 'ingot link <port>' in the %s folder to rewrite it, or 'ingot unlink' to remove it", ErrLinkUnreadable, project+LinkVhostSuffix, config.VhostsVolume(), project)
 	}
 	return l, nil
 }

@@ -63,12 +63,12 @@ func TestComposePublishesMailAndDatabasesOnLocalhostOnly(t *testing.T) {
 // Caddy needs a snippet declared before the vhosts that import it, and the
 // page it serves must be written to the path the snippet reads.
 func TestBaseCaddyfileEmpty500Snippet(t *testing.T) {
-	snippet := strings.Index(baseCaddyfile(), "(ingot_empty_500) {")
-	vhosts := strings.Index(baseCaddyfile(), "import /etc/caddy/*.caddyfile")
+	snippet := strings.Index(baseCaddyfile("443"), "(ingot_empty_500) {")
+	vhosts := strings.Index(baseCaddyfile("443"), "import /etc/caddy/*.caddyfile")
 	if snippet < 0 || snippet > vhosts {
-		t.Fatalf("ingot_empty_500 must be defined before the vhost import:\n%s", baseCaddyfile())
+		t.Fatalf("ingot_empty_500 must be defined before the vhost import:\n%s", baseCaddyfile("443"))
 	}
-	body := baseCaddyfile()[snippet:vhosts]
+	body := baseCaddyfile("443")[snippet:vhosts]
 	for _, want := range []string{
 		"status 500\n",            // not 5xx: 502-504 belong to ingot_wake
 		"header Content-Length 0", // a 500 with a body passes through
@@ -92,19 +92,19 @@ func TestBaseCaddyfileEmpty500Snippet(t *testing.T) {
 // ingot_link_page before the two that import it, and the page must use the
 // vars ingot_link_page sets.
 func TestBaseCaddyfileLinkSnippets(t *testing.T) {
-	page := strings.Index(baseCaddyfile(), "(ingot_link_page) {")
-	linked := strings.Index(baseCaddyfile(), "(ingot_linked) {")
-	down := strings.Index(baseCaddyfile(), "(ingot_link_down) {")
-	vhosts := strings.Index(baseCaddyfile(), "import /etc/caddy/*.caddyfile")
+	page := strings.Index(baseCaddyfile("443"), "(ingot_link_page) {")
+	linked := strings.Index(baseCaddyfile("443"), "(ingot_linked) {")
+	down := strings.Index(baseCaddyfile("443"), "(ingot_link_down) {")
+	vhosts := strings.Index(baseCaddyfile("443"), "import /etc/caddy/*.caddyfile")
 	if page < 0 || linked < page || down < page || linked > vhosts || down > vhosts {
-		t.Fatalf("link snippets are missing or out of order:\n%s", baseCaddyfile())
+		t.Fatalf("link snippets are missing or out of order:\n%s", baseCaddyfile("443"))
 	}
 	for _, want := range []string{"rewrite * /app_down.html", "vars ingot_port {args[1]}", "status 502"} {
-		if !strings.Contains(baseCaddyfile()[page:linked], want) {
+		if !strings.Contains(baseCaddyfile("443")[page:linked], want) {
 			t.Errorf("ingot_link_page lacks %q", want)
 		}
 	}
-	if !strings.Contains(baseCaddyfile()[down:vhosts], "@ingot_link_down header X-Ingot-Link down") {
+	if !strings.Contains(baseCaddyfile("443")[down:vhosts], "@ingot_link_down header X-Ingot-Link down") {
 		t.Error("ingot_link_down doesn't match the relay's X-Ingot-Link header")
 	}
 	for _, want := range []string{"<h1>", `{{placeholder "http.vars.ingot_project" | html}}`, `{{placeholder "http.vars.ingot_port" | html}}`, "ingot unlink"} {

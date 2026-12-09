@@ -288,7 +288,7 @@ func (h *Handler) doctorNetwork(r *doctorReport) {
 	}
 
 	if configured, detail := utils.TestDomainResolverStatus(); configured {
-		r.ok("Host resolver routes .test to ingot_dns (%s)", detail)
+		r.ok("Host resolver routes .test to %s (%s)", config.DNSContainer(), detail)
 	} else {
 		r.fail("Host resolver not configured for .test ("+detail+")", "ingot dns-setup")
 	}

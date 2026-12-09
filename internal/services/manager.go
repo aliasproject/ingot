@@ -215,8 +215,14 @@ const CaddyImage = "ghcr.io/aliasproject/caddy:2.10-alpine"
 const idlePlaceholder = "INGOT_IDLE_CONTAINER"
 
 // baseCaddyfile is baseCaddyfileTemplate with this namespace's waker.
-func baseCaddyfile() string {
-	return strings.Replace(baseCaddyfileTemplate, idlePlaceholder, IdleContainer(), 1)
+func baseCaddyfile(https string) string {
+	s := strings.Replace(baseCaddyfileTemplate, idlePlaceholder, IdleContainer(), 1)
+	// {host} has no port: off 443 (INGOT_HTTPS_PORT), the redirect must
+	// name it, or it lands on whatever answers on 443.
+	if https != "" && https != "443" {
+		s = strings.Replace(s, "redir https://{host}{uri} 308", "redir https://{host}:"+https+"{uri} 308", 1)
+	}
+	return s
 }
 
 // GlobalServices returns the core global services' containers. ingot_idle
@@ -308,7 +314,7 @@ func (m *Manager) WriteBaseConfig() error {
 	if err := m.docker.WriteFileToVolume(config.VhostsVolume(), "errors/app_down.html", appDownPage); err != nil {
 		return fmt.Errorf("failed to write the app-down page: %w", err)
 	}
-	if err := m.docker.WriteFileToVolume(config.VhostsVolume(), "Caddyfile", []byte(baseCaddyfile())); err != nil {
+	if err := m.docker.WriteFileToVolume(config.VhostsVolume(), "Caddyfile", []byte(baseCaddyfile(m.config.Ports().HTTPS))); err != nil {
 		return fmt.Errorf("failed to write base Caddyfile: %w", err)
 	}
 	return nil

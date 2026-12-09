@@ -31,7 +31,7 @@ func (h *Handler) handleIdle(args []string) error {
 	if len(args) == 0 {
 		fmt.Printf("%s: %s\n", proj.Name, h.describeIdle(proj.Idle))
 		if !h.docker.IsContainerRunning(services.IdleContainer()) {
-			fmt.Println(utils.Colorize("[WARNING]", utils.ColorYellow) + " ingot_idle isn't running, so nothing is stopped or woken. Run 'ingot global start'.")
+			fmt.Println(utils.Colorize("[WARNING]", utils.ColorYellow) + fmt.Sprintf(" %s isn't running, so nothing is stopped or woken. Run 'ingot global start'.", config.IdleContainer()))
 		}
 		return nil
 	}
@@ -166,14 +166,14 @@ func (h *Handler) doctorIdle(r *doctorReport) {
 		return
 	}
 	if h.config.IdleTimeout != "" && h.config.IdleTimeout != running {
-		r.warn(fmt.Sprintf("INGOT_IDLE_TIMEOUT is %q here but ingot_idle runs with %q", h.config.IdleTimeout, running),
+		r.warn(fmt.Sprintf("INGOT_IDLE_TIMEOUT is %q here but %s runs with %q", h.config.IdleTimeout, config.IdleContainer(), running),
 			"ingot global restart, to apply this shell's value")
 	}
 	r.ok("%s running (%s)", config.IdleContainer(), strings.TrimPrefix(h.describeIdle(""), "stops "))
 
 	logs, err := h.docker.RunWithOutput("logs", "--since", "24h", services.IdleContainer())
 	if err != nil {
-		r.warn(fmt.Sprintf("Could not read ingot_idle logs: %v", err), "")
+		r.warn(fmt.Sprintf("Could not read %s logs: %v", config.IdleContainer(), err), "")
 		return
 	}
 	busy := 0
