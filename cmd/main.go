@@ -18,17 +18,21 @@ func main() {
 	// Initialize Docker client
 	dockerClient, err := docker.NewClient()
 	if err != nil {
-		fmt.Println("Error initializing Docker client:", err)
+		fmt.Fprintln(os.Stderr, "Error initializing Docker client:", err)
 		// Docker not available - show helpful message
 		if len(os.Args) > 1 && (os.Args[1] == "help" || os.Args[1] == "-h" || os.Args[1] == "--help") {
 			commands.ShowHelp()
 			return
 		}
 		// `doctor` is exactly the command someone reaches for when Docker
-		// is the problem, so it must still produce a report without it.
-		if len(os.Args) > 1 && os.Args[1] == "doctor" {
-			commands.DoctorWithoutDocker(err)
+		// is the problem, so it must still produce a report without it;
+		// `version` needs no Docker at all.
+		if cmd, asJSON := commands.NoDockerCommand(os.Args[1:]); cmd == "doctor" {
+			commands.DoctorWithoutDocker(err, asJSON)
 			os.Exit(1)
+		} else if cmd == "version" {
+			commands.PrintVersion(asJSON)
+			return
 		}
 		if errors.Is(err, docker.ErrPermissionDenied) {
 			fmt.Fprintf(os.Stderr, "Error: the Docker socket exists, but your user doesn't have permission to use it\n")

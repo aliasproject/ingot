@@ -1,0 +1,43 @@
+{
+  "version": "<version>",
+  "installed": true,
+  "binary": "/usr/local/bin/ingot",
+  "services": [
+    {
+      "name": "dns",
+      "container": "ingot_dns",
+      "status": "running",
+      "image": "ghcr.io/aliasproject/dns:latest",
+      "ports": [
+        "5354:53"
+      ]
+    },
+    {
+      "name": "idle",
+      "container": "ingot_idle",
+      "status": "not found",
+      "ports": []
+    }
+  ],
+  "project": {
+    "name": "blog",
+    "runtime": "PHP",
+    "status": "running",
+    "asleep": false,
+    "path": "/home/dev/blog",
+    "url": "https://blog.test",
+    "idle": "stops after 30m0s idle",
+    "share": {
+      "project": "blog",
+      "url": "https://blog.example.com",
+      "mode": "named",
+      "auth": true,
+      "tunnel_running": true
+    }
+  },
+  "link": null,
+  "network": {
+    "host_ip": "192.0.2.10",
+    "dns_port": "5354"
+  }
+}
