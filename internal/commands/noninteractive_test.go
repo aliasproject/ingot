@@ -169,3 +169,27 @@ func TestUninstallWithoutATerminal(t *testing.T) {
 		t.Errorf("uninstall ran docker without an answer: %v", calls)
 	}
 }
+
+// On a first start, INGOT_BUILD_ARG_<NAME> set but empty builds without
+// the arg, as on a rebuild; unset, it's a question that needs a flag.
+func TestFirstStartBuildArgsWithoutATerminal(t *testing.T) {
+	saved := utils.StdinIsTerminal
+	t.Cleanup(func() { utils.StdinIsTerminal = saved })
+	utils.StdinIsTerminal = func() bool { return false }
+
+	dockerfile := filepath.Join(t.TempDir(), "Dockerfile")
+	if err := os.WriteFile(dockerfile, []byte("FROM alpine\nARG NPM_TOKEN\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := promptForBuildArgs(dockerfile, nil)
+	wantNeedsAnswer(t, err, "--build-arg NPM_TOKEN=")
+
+	t.Setenv("INGOT_BUILD_ARG_NPM_TOKEN", "")
+	args, err := promptForBuildArgs(dockerfile, nil)
+	if err != nil {
+		t.Fatalf("set but empty: %v, want a build without it", err)
+	}
+	if _, ok := args["NPM_TOKEN"]; ok {
+		t.Errorf("set but empty: args = %v, want NPM_TOKEN left out", args)
+	}
+}

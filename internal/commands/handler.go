@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1084,14 +1085,15 @@ func shownPHPVersion(chosen, stored, defaultVersion string) string {
 // empty value builds without it.
 func promptForBuildArgs(dockerfilePath string, given map[string]string) (map[string]string, error) {
 	argNames := project.DetectBuildArgs(dockerfilePath)
+	// Before the early return, so a typo is reported even when the
+	// Dockerfile needs no args at all.
+	for _, name := range slices.Sorted(maps.Keys(given)) {
+		if !slices.Contains(argNames, name) {
+			fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" --build-arg %s isn't used: --build-arg only sets ARGs the Dockerfile declares without a default\n", name)
+		}
+	}
 	if len(argNames) == 0 {
 		return nil, nil
-	}
-
-	for name := range given {
-		if !slices.Contains(argNames, name) {
-			fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" --build-arg %s: the Dockerfile has no ARG %s without a default, so it isn't used\n", name, name)
-		}
 	}
 
 	fmt.Println("This Dockerfile declares build arguments with no default value:")
@@ -1105,9 +1107,13 @@ func promptForBuildArgs(dockerfilePath string, given map[string]string) (map[str
 			continue
 		}
 		if project.IsSecretBuildArg(name) {
-			if value := project.SecretBuildArgFromEnv(name); value != "" {
+			// Set but empty builds without it, as on a rebuild.
+			if value, set := project.SecretBuildArgEnv(name); value != "" {
 				fmt.Printf("  %s: using %s%s\n", name, project.BuildArgEnvPrefix, strings.ToUpper(name))
 				buildArgs[name] = value
+				continue
+			} else if set {
+				fmt.Printf("  %s: %s%s is empty, building without it\n", name, project.BuildArgEnvPrefix, strings.ToUpper(name))
 				continue
 			}
 		}

@@ -305,13 +305,13 @@ const BuildArgEnvPrefix = "INGOT_BUILD_ARG_"
 // SecretBuildArgFromEnv returns INGOT_BUILD_ARG_<KEY>, or "". The key is
 // upper-cased, since IsSecretBuildArg matches names in any case.
 func SecretBuildArgFromEnv(key string) string {
-	value, _ := secretBuildArgEnv(key)
+	value, _ := SecretBuildArgEnv(key)
 	return value
 }
 
-// secretBuildArgEnv is SecretBuildArgFromEnv, with whether the variable is
+// SecretBuildArgEnv is SecretBuildArgFromEnv, with whether the variable is
 // set at all: set but empty means "build without it".
-func secretBuildArgEnv(key string) (string, bool) {
+func SecretBuildArgEnv(key string) (string, bool) {
 	return os.LookupEnv(BuildArgEnvPrefix + strings.ToUpper(key))
 }
 
@@ -326,7 +326,7 @@ func resolveBuildArgs(args map[string]string) (map[string]string, error) {
 		value := args[key]
 		if value == "" && IsSecretBuildArg(key) {
 			var set bool
-			value, set = secretBuildArgEnv(key)
+			value, set = SecretBuildArgEnv(key)
 			if value == "" && !set {
 				var err error
 				env := BuildArgEnvPrefix + strings.ToUpper(key)
