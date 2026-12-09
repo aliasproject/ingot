@@ -34,7 +34,7 @@ func (m *Manager) SetupSSL() error {
 	fmt.Println("🔒 Setting up SSL certificates...")
 
 	// Create certificates volume
-	if err := m.docker.CreateVolume("ingot_certs"); err != nil {
+	if err := m.docker.CreateVolume(config.CertsVolume()); err != nil {
 		return fmt.Errorf("failed to create certificates volume: %w", err)
 	}
 
@@ -84,7 +84,7 @@ func (m *Manager) PrepareCAForCaddy() error {
 		}
 	}
 	return m.docker.Run("run", "--rm",
-		"-v", "ingot_certs:/certificates",
+		"-v", config.CertsVolume()+":/certificates",
 		"alpine:latest",
 		"sh", "-c", "chgrp 0 /certificates/"+CAKeyFile+" && chmod 640 /certificates/"+CAKeyFile,
 	)
@@ -102,12 +102,12 @@ func (m *Manager) SetupProjectSSL(projectName string) error {
 	}
 
 	// Check if Caddy is running
-	if !m.docker.ContainerExists("ingot_proxy") {
+	if !m.docker.ContainerExists(config.ProxyContainer()) {
 		return fmt.Errorf("Caddy container not found. Run 'ingot global start' first")
 	}
 
 	// Check Caddy container is actually running
-	info, err := m.docker.InspectContainer("ingot_proxy")
+	info, err := m.docker.InspectContainer(config.ProxyContainer())
 	if err != nil {
 		return fmt.Errorf("failed to inspect Caddy container: %w", err)
 	}
@@ -199,7 +199,7 @@ func (m *Manager) RepairVhosts(projectNames []string) (int, error) {
 // changes even if it's currently crash-looping (unlike reloadCaddy, which
 // requires Caddy to already be in a running state to accept `docker exec`).
 func (m *Manager) RestartCaddy() error {
-	return m.docker.Run("restart", "ingot_proxy")
+	return m.docker.Run("restart", config.ProxyContainer())
 }
 
 // ReloadCaddy makes the running reverse proxy re-read /etc/caddy/Caddyfile
@@ -224,7 +224,7 @@ func (m *Manager) EnsureCertificate(domain string) error {
 // volume, .csr included so nothing of it is left behind. It works whether
 // or not Caddy is running.
 func (m *Manager) RemoveCertificate(domain string) error {
-	return m.docker.Run("run", "--rm", "-v", "ingot_certs:/certs", "alpine:latest",
+	return m.docker.Run("run", "--rm", "-v", config.CertsVolume()+":/certs", "alpine:latest",
 		"sh", "-c", fmt.Sprintf("rm -f /certs/%s.crt /certs/%s.key /certs/%s.csr", domain, domain, domain))
 }
 
@@ -248,13 +248,13 @@ func (m *Manager) RemoveProjectSSL(projectName string) error {
 func (m *Manager) RemoveProjectVhost(projectName string) error {
 	// Remove vhost file directly from ingot_vhosts volume
 	// This works regardless of Caddy container state
-	if err := m.docker.Run("run", "--rm", "-v", "ingot_vhosts:/vhosts", "alpine:latest",
+	if err := m.docker.Run("run", "--rm", "-v", config.VhostsVolume()+":/vhosts", "alpine:latest",
 		"rm", "-f", fmt.Sprintf("/vhosts/%s.caddyfile", projectName)); err != nil {
 		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Failed to remove vhost configuration: %v\n", err)
 	}
 
 	// Reload Caddy to apply configuration changes if it's running
-	if m.docker.ContainerExists("ingot_proxy") && m.docker.IsContainerRunning("ingot_proxy") {
+	if m.docker.ContainerExists(config.ProxyContainer()) && m.docker.IsContainerRunning(config.ProxyContainer()) {
 		if err := m.reloadCaddy(); err != nil {
 			fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Failed to reload Caddy: %v\n", err)
 		}
@@ -268,7 +268,7 @@ func (m *Manager) updateVhostToHTTP(projectName string) error {
 	// Keep an `ingot stop`: removing the certificate shouldn't make a visit
 	// start the project again.
 	ending := wakeImport
-	if current, err := m.docker.ReadFileFromVolume("ingot_vhosts", projectName+".caddyfile"); err == nil &&
+	if current, err := m.docker.ReadFileFromVolume(config.VhostsVolume(), projectName+".caddyfile"); err == nil &&
 		strings.Contains(current, stoppedImport+projectName) {
 		ending = stoppedImport
 	}
@@ -293,12 +293,12 @@ func (m *Manager) updateVhostToHTTP(projectName string) error {
 `, projectName, up.ContainerName(projectName)+":"+up.Port, Empty500Block(projectName, up.App), projectName)
 
 	// Write HTTP vhost configuration to volume
-	if err := m.docker.WriteFileToVolume("ingot_vhosts", projectName+".caddyfile", []byte(httpVhostConfig)); err != nil {
+	if err := m.docker.WriteFileToVolume(config.VhostsVolume(), projectName+".caddyfile", []byte(httpVhostConfig)); err != nil {
 		return fmt.Errorf("failed to write HTTP vhost configuration: %w", err)
 	}
 
 	// Reload Caddy to apply configuration changes if it's running
-	if m.docker.ContainerExists("ingot_proxy") && m.docker.IsContainerRunning("ingot_proxy") {
+	if m.docker.ContainerExists(config.ProxyContainer()) && m.docker.IsContainerRunning(config.ProxyContainer()) {
 		if err := m.reloadCaddy(); err != nil {
 			fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Failed to reload Caddy: %v\n", err)
 		}
@@ -309,15 +309,13 @@ func (m *Manager) updateVhostToHTTP(projectName string) error {
 
 // GenerateCertificate generates a certificate for a domain
 func (m *Manager) GenerateCertificate(domain string) error {
-	// Run openssl container to generate certificate with output
-	cmd := exec.Command("docker", "run", "--rm",
+	// Through the client, so a namespaced certs volume it creates gets
+	// the namespace label, and tests reach the fake docker.
+	if _, err := m.docker.RunWithOutput("run", "--rm",
 		"-e", "DOMAIN="+domain,
-		"-v", "ingot_certs:/certificates",
-		config.OpensslImage)
-
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("certificate generation failed: %w\nOutput: %s", err, string(output))
+		"-v", config.CertsVolume()+":/certificates",
+		config.OpensslImage); err != nil {
+		return fmt.Errorf("certificate generation failed: %w", err)
 	}
 
 	if err := m.fixCertPermissions(domain); err != nil {
@@ -334,7 +332,7 @@ func (m *Manager) GenerateCertificate(domain string) error {
 // all when loading the tls directive.
 func (m *Manager) fixCertPermissions(domain string) error {
 	return m.docker.Run("run", "--rm",
-		"-v", "ingot_certs:/certificates",
+		"-v", config.CertsVolume()+":/certificates",
 		"alpine:latest",
 		"sh", "-c", fmt.Sprintf("chgrp 0 /certificates/%s.key && chmod 640 /certificates/%s.key", domain, domain),
 	)
@@ -342,6 +340,9 @@ func (m *Manager) fixCertPermissions(domain string) error {
 
 // InstallCertificate installs the CA certificate to the system
 func (m *Manager) InstallCertificate() error {
+	if err := config.RefuseHostChange("cert install"); err != nil {
+		return err
+	}
 	// Create temporary file for CA certificate
 	tmpFile, err := os.CreateTemp("", "ingot-ca-*.pem")
 	if err != nil {
@@ -448,11 +449,11 @@ func (m *Manager) DebugCertificate() error {
 
 	// Check Caddy container
 	fmt.Println("\nCaddy Container:")
-	if m.docker.IsContainerRunning("ingot_proxy") {
+	if m.docker.IsContainerRunning(config.ProxyContainer()) {
 		fmt.Println("  [SUCCESS] Running")
 
 		// List certificates in Caddy
-		output, err := m.docker.RunWithOutput("exec", "ingot_proxy", "ls", "-la", "/etc/caddy/ssl/")
+		output, err := m.docker.RunWithOutput("exec", config.ProxyContainer(), "ls", "-la", "/etc/caddy/ssl/")
 		if err == nil {
 			fmt.Println("  Certificates:")
 			lines := strings.Split(output, "\n")
@@ -481,7 +482,7 @@ func (m *Manager) CAExists() bool {
 // caExistsInVolume checks if CA certificate exists in volume
 func (m *Manager) caExistsInVolume() bool {
 	err := m.docker.Run("run", "--rm",
-		"-v", "ingot_certs:/certificates",
+		"-v", config.CertsVolume()+":/certificates",
 		"alpine:latest",
 		"test", "-f", "/certificates/"+CACertFile,
 	)
@@ -492,13 +493,13 @@ func (m *Manager) caExistsInVolume() bool {
 func (m *Manager) certificateExists(domain string) bool {
 	// Check for both certificate and key
 	certCheck := m.docker.Run("run", "--rm",
-		"-v", "ingot_certs:/certificates",
+		"-v", config.CertsVolume()+":/certificates",
 		"alpine:latest",
 		"test", "-f", fmt.Sprintf("/certificates/%s.crt", domain),
 	)
 
 	keyCheck := m.docker.Run("run", "--rm",
-		"-v", "ingot_certs:/certificates",
+		"-v", config.CertsVolume()+":/certificates",
 		"alpine:latest",
 		"test", "-f", fmt.Sprintf("/certificates/%s.key", domain),
 	)
@@ -508,7 +509,7 @@ func (m *Manager) certificateExists(domain string) bool {
 
 func (m *Manager) generateCA() error {
 	return m.docker.Run("run", "--rm",
-		"-v", "ingot_certs:/certificates",
+		"-v", config.CertsVolume()+":/certificates",
 		config.OpensslImage,
 	)
 }
@@ -517,7 +518,7 @@ func (m *Manager) generateCA() error {
 func (m *Manager) copyCAToTempFile(tmpPath string) error {
 	// Copy CA from volume to temporary file
 	return m.docker.Run("run", "--rm",
-		"-v", "ingot_certs:/source",
+		"-v", config.CertsVolume()+":/source",
 		"-v", filepath.Dir(tmpPath)+":/dest",
 		"alpine:latest",
 		"cp", "/source/"+CACertFile, "/dest/"+filepath.Base(tmpPath),
@@ -546,7 +547,7 @@ func (m *Manager) createCaddyVhost(projectName, domain string, stopped bool) err
 	// The volume is mounted at /etc/caddy in the Caddy container (see
 	// services.Manager.generateComposeConfig), alongside the base Caddyfile that
 	// imports every *.caddyfile written here.
-	return m.docker.WriteFileToVolume("ingot_vhosts", projectName+".caddyfile", []byte(vhostConfig))
+	return m.docker.WriteFileToVolume(config.VhostsVolume(), projectName+".caddyfile", []byte(vhostConfig))
 }
 
 // Upstream is what a vhost needs to know about the project it proxies to.
@@ -681,7 +682,7 @@ const Empty500Import = "import ingot_empty_500 "
 // a vhost, or with one from before scale to zero, is left alone.
 func (m *Manager) SetProjectStopped(projectName string, stopped bool) error {
 	file := projectName + ".caddyfile"
-	content, err := m.docker.ReadFileFromVolume("ingot_vhosts", file)
+	content, err := m.docker.ReadFileFromVolume(config.VhostsVolume(), file)
 	if err == docker.ErrFileNotFound {
 		return nil
 	}
@@ -693,14 +694,14 @@ func (m *Manager) SetProjectStopped(projectName string, stopped bool) error {
 	if !changed {
 		return nil
 	}
-	if err := m.docker.WriteFileToVolume("ingot_vhosts", file, []byte(updated)); err != nil {
+	if err := m.docker.WriteFileToVolume(config.VhostsVolume(), file, []byte(updated)); err != nil {
 		return err
 	}
-	if m.docker.IsContainerRunning("ingot_proxy") {
+	if m.docker.IsContainerRunning(config.ProxyContainer()) {
 		if err := m.reloadCaddy(); err != nil {
 			// Caddy keeps its old config, but the file it would load on
 			// its next start is the one it just rejected: put it back.
-			m.docker.WriteFileToVolume("ingot_vhosts", file, []byte(content+"\n"))
+			m.docker.WriteFileToVolume(config.VhostsVolume(), file, []byte(content+"\n"))
 			return fmt.Errorf("Caddy rejected the change: %w", err)
 		}
 	}
@@ -712,7 +713,7 @@ func (m *Manager) SetProjectStopped(projectName string, stopped bool) error {
 // including an `ingot stop`. A project without a vhost is left alone.
 func (m *Manager) RetargetPort(projectName, port string) error {
 	file := projectName + ".caddyfile"
-	content, err := m.docker.ReadFileFromVolume("ingot_vhosts", file)
+	content, err := m.docker.ReadFileFromVolume(config.VhostsVolume(), file)
 	if err == docker.ErrFileNotFound {
 		return nil
 	}
@@ -723,12 +724,12 @@ func (m *Manager) RetargetPort(projectName, port string) error {
 	if updated == content {
 		return nil
 	}
-	if err := m.docker.WriteFileToVolume("ingot_vhosts", file, []byte(updated)); err != nil {
+	if err := m.docker.WriteFileToVolume(config.VhostsVolume(), file, []byte(updated)); err != nil {
 		return err
 	}
-	if m.docker.IsContainerRunning("ingot_proxy") {
+	if m.docker.IsContainerRunning(config.ProxyContainer()) {
 		if err := m.reloadCaddy(); err != nil {
-			if restoreErr := m.docker.WriteFileToVolume("ingot_vhosts", file, []byte(content)); restoreErr != nil {
+			if restoreErr := m.docker.WriteFileToVolume(config.VhostsVolume(), file, []byte(content)); restoreErr != nil {
 				return fmt.Errorf("Caddy rejected the change (%v), and restoring the old vhost failed: %w", err, restoreErr)
 			}
 			return fmt.Errorf("Caddy rejected the change: %w", err)
@@ -742,7 +743,7 @@ func (m *Manager) RetargetPort(projectName, port string) error {
 // vhost and its share vhost, the files named <project>.*. The vhosts are
 // listed once, here. The caller reloads Caddy.
 func (m *Manager) VhostRepointer() (func(project string) error, error) {
-	files, err := m.docker.ListVolumeFiles("ingot_vhosts", "*.caddyfile")
+	files, err := m.docker.ListVolumeFiles(config.VhostsVolume(), "*.caddyfile")
 	if err != nil {
 		return nil, fmt.Errorf("failed to list the vhosts: %w", err)
 	}
@@ -754,7 +755,7 @@ func (m *Manager) VhostRepointer() (func(project string) error, error) {
 		// undo returns err, with any vhost it couldn't put back.
 		undo := func(err error) error {
 			for file, original := range written {
-				if werr := m.docker.WriteFileToVolume("ingot_vhosts", file, []byte(original)); werr != nil {
+				if werr := m.docker.WriteFileToVolume(config.VhostsVolume(), file, []byte(original)); werr != nil {
 					err = fmt.Errorf("%w; and %s couldn't be put back, so it may name the new container: %v", err, file, werr)
 				}
 			}
@@ -764,14 +765,14 @@ func (m *Manager) VhostRepointer() (func(project string) error, error) {
 			if !strings.HasPrefix(file, project+".") {
 				continue
 			}
-			content, err := m.docker.ReadFileFromVolume("ingot_vhosts", file)
+			content, err := m.docker.ReadFileFromVolume(config.VhostsVolume(), file)
 			if err != nil {
 				return undo(fmt.Errorf("failed to read %s: %w", file, err))
 			}
 			if updated := RepointUpstream(content, project); updated != content {
 				// Recorded first: a failed write may leave the file cut short.
 				written[file] = content
-				if err := m.docker.WriteFileToVolume("ingot_vhosts", file, []byte(updated)); err != nil {
+				if err := m.docker.WriteFileToVolume(config.VhostsVolume(), file, []byte(updated)); err != nil {
 					return undo(fmt.Errorf("failed to write %s: %w", file, err))
 				}
 			}
@@ -793,7 +794,7 @@ func RepointUpstream(vhost, projectName string) string {
 // in a project or share vhost. The ":" right after the name means another
 // project whose name starts with this one's can't match.
 func RetargetUpstream(vhost, projectName, port string) string {
-	re := regexp.MustCompile(`(reverse_proxy (?:` + idle.ContainerPrefix + `|` + idle.LegacyContainerPrefix + `)` + regexp.QuoteMeta(projectName) + `):\d+(\s)`)
+	re := regexp.MustCompile(`(reverse_proxy (?:` + idle.ContainerPrefix() + `|` + idle.LegacyContainerPrefix() + `)` + regexp.QuoteMeta(projectName) + `):\d+(\s)`)
 	return re.ReplaceAllString(vhost, "${1}:"+port+"${2}")
 }
 
@@ -818,7 +819,7 @@ func swapVhostEnding(content, projectName string, stopped bool) (string, bool) {
 // StoppedProjects returns the projects stopped with `ingot stop`, read from
 // every vhost with one throwaway container.
 func (m *Manager) StoppedProjects() (map[string]bool, error) {
-	output, err := m.docker.RunWithOutput("run", "--rm", "-v", "ingot_vhosts:/vhosts:ro", "alpine:latest",
+	output, err := m.docker.RunWithOutput("run", "--rm", "-v", config.VhostsVolume()+":/vhosts:ro", "alpine:latest",
 		"sh", "-c", "cd /vhosts && grep -l '"+strings.TrimSpace(stoppedImport)+"' *.caddyfile 2>/dev/null; true")
 	if err != nil {
 		return nil, err
@@ -837,7 +838,7 @@ func (m *Manager) StoppedProjects() (map[string]bool, error) {
 // is unchanged, and a reissued certificate keeps the same file paths: without
 // it Caddy would go on serving the old certificate from memory.
 func (m *Manager) reloadCaddy() error {
-	return m.docker.Run("exec", "ingot_proxy", "caddy", "reload", "--force", "--config", "/etc/caddy/Caddyfile")
+	return m.docker.Run("exec", config.ProxyContainer(), "caddy", "reload", "--force", "--config", "/etc/caddy/Caddyfile")
 }
 
 func (m *Manager) installCertMacOS(caPath string) error {

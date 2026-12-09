@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/aliasproject/ingot/internal/utils"
 	"net"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -74,7 +75,7 @@ type Service struct {
 // HTTP->HTTPS redirects for the manually-certified project vhosts, so this
 // redirect covers both those and unknown hosts. An HTTP-only vhost
 // (ssl.Manager.updateVhostToHTTP) is host-matched and still wins over it.
-const baseCaddyfile = `{
+const baseCaddyfileTemplate = `{
 	skip_install_trust
 	pki {
 		ca ingot {
@@ -103,7 +104,7 @@ const baseCaddyfile = `{
 		request_header -Content-Length
 		request_header -Content-Type
 		request_header -Transfer-Encoding
-		reverse_proxy ` + IdleContainer + `:8080 {
+		reverse_proxy ` + idlePlaceholder + `:8080 {
 			method GET
 			header_up X-Ingot-Project {args[0]}
 		}
@@ -209,13 +210,26 @@ http:// {
 // CaddyImage is the reverse proxy's image, which link relays also run.
 const CaddyImage = "ghcr.io/aliasproject/caddy:2.10-alpine"
 
-// GlobalServices defines the core global services. ingot_idle isn't one of
-// them: it's optional (see idle.go), so a missing image never takes down
-// DNS, Caddy and every project with it.
-var GlobalServices = []string{
-	"ingot_dns",
-	"ingot_proxy",
-	"ingot_mail",
+// idlePlaceholder stands for the waker's container name in
+// baseCaddyfileTemplate; it depends on INGOT_NAMESPACE.
+const idlePlaceholder = "INGOT_IDLE_CONTAINER"
+
+// baseCaddyfile is baseCaddyfileTemplate with this namespace's waker.
+func baseCaddyfile(https string) string {
+	s := strings.Replace(baseCaddyfileTemplate, idlePlaceholder, IdleContainer(), 1)
+	// {host} has no port: off 443 (INGOT_HTTPS_PORT), the redirect must
+	// name it, or it lands on whatever answers on 443.
+	if https != "" && https != "443" {
+		s = strings.Replace(s, "redir https://{host}{uri} 308", "redir https://{host}:"+https+"{uri} 308", 1)
+	}
+	return s
+}
+
+// GlobalServices returns the core global services' containers. ingot_idle
+// isn't one of them: it's optional (see idle.go), so a missing image never
+// takes down DNS, Caddy and every project with it.
+func GlobalServices() []string {
+	return []string{config.DNSContainer(), config.ProxyContainer(), config.MailContainer()}
 }
 
 // Start starts all global services
@@ -260,7 +274,7 @@ func (m *Manager) Start() error {
 	}
 
 	// Wait for services to be ready
-	if err := m.waitForContainers(GlobalServices, 30*time.Second); err != nil {
+	if err := m.waitForContainers(GlobalServices(), 30*time.Second); err != nil {
 		return fmt.Errorf("services failed to start: %w", err)
 	}
 
@@ -291,16 +305,16 @@ func (m *Manager) Start() error {
 // can't drift from what those vhosts expect (the ingot_wake and
 // ingot_empty_500 snippets).
 func (m *Manager) WriteBaseConfig() error {
-	if err := m.docker.WriteFileToVolume("ingot_vhosts", "default/index.html", defaultPage); err != nil {
+	if err := m.docker.WriteFileToVolume(config.VhostsVolume(), "default/index.html", defaultPage); err != nil {
 		return fmt.Errorf("failed to write default page: %w", err)
 	}
-	if err := m.docker.WriteFileToVolume("ingot_vhosts", "errors/empty_500.html", empty500Page); err != nil {
+	if err := m.docker.WriteFileToVolume(config.VhostsVolume(), "errors/empty_500.html", empty500Page); err != nil {
 		return fmt.Errorf("failed to write the empty 500 page: %w", err)
 	}
-	if err := m.docker.WriteFileToVolume("ingot_vhosts", "errors/app_down.html", appDownPage); err != nil {
+	if err := m.docker.WriteFileToVolume(config.VhostsVolume(), "errors/app_down.html", appDownPage); err != nil {
 		return fmt.Errorf("failed to write the app-down page: %w", err)
 	}
-	if err := m.docker.WriteFileToVolume("ingot_vhosts", "Caddyfile", []byte(baseCaddyfile)); err != nil {
+	if err := m.docker.WriteFileToVolume(config.VhostsVolume(), "Caddyfile", []byte(baseCaddyfile(m.config.Ports().HTTPS))); err != nil {
 		return fmt.Errorf("failed to write base Caddyfile: %w", err)
 	}
 	return nil
@@ -317,7 +331,7 @@ func (m *Manager) WriteBaseConfig() error {
 // old version. It reports false, and writes nothing, when global services
 // were never set up.
 func (m *Manager) Refresh() (bool, error) {
-	proxy, err := m.docker.InspectContainer("ingot_proxy")
+	proxy, err := m.docker.InspectContainer(config.ProxyContainer())
 	if errors.Is(err, docker.ErrContainerNotFound) {
 		return false, nil
 	}
@@ -337,7 +351,7 @@ func (m *Manager) Refresh() (bool, error) {
 	if moved, err := m.refreshIdle(proxy.State == "running"); err != nil {
 		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Couldn't start the idle waker at this version: %v. Run 'ingot global refresh' to try again.\n", err)
 	} else if moved {
-		fmt.Println(utils.Colorize("[INFO]", utils.ColorBlue) + " Idle waker now runs " + config.IdleImage)
+		fmt.Println(utils.Colorize("[INFO]", utils.ColorBlue) + " Idle waker now runs " + config.IdleImageRef())
 	}
 	return true, nil
 }
@@ -397,8 +411,8 @@ func (m *Manager) Status() ([]*Service, error) {
 	// Check core services, plus the optional ingot_idle so a stopped or
 	// crashed one shows up in status rather than silently disabling scale
 	// to zero.
-	for _, containerName := range append(GlobalServices[:len(GlobalServices):len(GlobalServices)], IdleContainer) {
-		displayName := strings.TrimPrefix(containerName, "ingot_")
+	for _, containerName := range append(GlobalServices(), IdleContainer()) {
+		displayName := strings.TrimPrefix(containerName, config.Prefix())
 		if displayName == "proxy" {
 			displayName = "caddy"
 		}
@@ -435,7 +449,7 @@ func (m *Manager) Status() ([]*Service, error) {
 	databases := m.config.GetDatabases()
 	for _, name := range sortedDatabaseNames(databases) {
 		displayName := name
-		dbContainer := "ingot_" + name
+		dbContainer := config.Name(name)
 		service := &Service{
 			Name:      displayName,
 			Container: dbContainer,
@@ -468,7 +482,7 @@ func (m *Manager) Status() ([]*Service, error) {
 
 // IsRunning checks if all core global services are running
 func (m *Manager) IsRunning() bool {
-	for _, container := range GlobalServices {
+	for _, container := range GlobalServices() {
 		if !m.docker.IsContainerRunning(container) {
 			return false
 		}
@@ -524,8 +538,8 @@ func (m *Manager) ListManagedContainers() ([]string, error) {
 	// Global services all share the ingot_ prefix today; checking
 	// GlobalServices membership as well keeps one that ever doesn't
 	// tracked for pause/resume.
-	globalServiceNames := make(map[string]bool, len(GlobalServices))
-	for _, n := range GlobalServices {
+	globalServiceNames := map[string]bool{}
+	for _, n := range GlobalServices() {
 		globalServiceNames[n] = true
 	}
 
@@ -538,10 +552,10 @@ func (m *Manager) ListManagedContainers() ([]string, error) {
 		// services: restarting a quick tunnel gives it a new public URL, which
 		// would leave its vhost pointing at a host nothing routes to. They're
 		// ended by `ingot pause` and `ingot share stop` instead.
-		if strings.HasPrefix(name, "ingot_share") {
+		if strings.HasPrefix(name, config.Name("share")) {
 			continue
 		}
-		if globalServiceNames[name] || (strings.HasPrefix(name, "ingot_") && !strings.HasPrefix(name, idle.ContainerPrefix) && !strings.HasPrefix(name, idle.LegacyContainerPrefix)) {
+		if globalServiceNames[name] || (config.Owns(name) && !strings.HasPrefix(name, idle.ContainerPrefix()) && !strings.HasPrefix(name, idle.LegacyContainerPrefix())) {
 			managed = append(managed, name)
 		}
 	}
@@ -623,35 +637,41 @@ func (m *Manager) Resume(containerNames []string) error {
 func (m *Manager) generateComposeConfig(hostIP string) string {
 	databases := m.config.GetDatabases()
 
-	compose := fmt.Sprintf(`name: ingot
+	// With INGOT_NAMESPACE set, every name below carries it and every
+	// container, volume and network is labeled with it (nsLabels); the host
+	// ports come from the config so a test run can sit beside a real setup.
+	nsLabels := composeLabels(config.NamespaceLabels(), "    ")
+	ports := m.config.Ports()
+
+	compose := fmt.Sprintf(`name: `+config.ComposeProject()+`
 services:
   dns:
-    container_name: ingot_dns
+    container_name: `+config.DNSContainer()+`
     image: ghcr.io/aliasproject/dns:latest
     restart: unless-stopped
     ports:
-      - "5354:53/udp"
+      - "`+ports.DNS+`:53/udp"
     networks:
       - internal
-    environment:
+`+nsLabels+`    environment:
       - COMMANDS=--address=/test/%s --server=1.1.1.1 --server=8.8.8.8 --log-facility=- --interface=* --bind-dynamic
     dns:
       - 1.1.1.1
       - 8.8.8.8
 
   caddy:
-    container_name: ingot_proxy
+    container_name: `+config.ProxyContainer()+`
     image: `+CaddyImage+`
     restart: unless-stopped
     volumes:
       - certs:/etc/caddy/ssl
       - vhosts:/etc/caddy
     ports:
-      - "80:80"
-      - "443:443"
+      - "`+ports.HTTP+`:80"
+      - "`+ports.HTTPS+`:443"
     networks:
       - internal
-    depends_on:
+`+nsLabels+`    depends_on:
       - dns
 
   # Mailpit, not MailHog: MailHog only ships amd64 images, which can't
@@ -662,18 +682,18 @@ services:
   # same network could read every captured email or send into it. Projects
   # reach it over the internal network by name, not these ports.
   mail:
-    container_name: ingot_mail
+    container_name: `+config.MailContainer()+`
     image: axllent/mailpit:v1.32
     restart: on-failure
     environment:
       - MP_SMTP_AUTH_ACCEPT_ANY=1
       - MP_SMTP_AUTH_ALLOW_INSECURE=1
     ports:
-      - "127.0.0.1:1025:1025"
-      - "127.0.0.1:8025:8025"
+      - "127.0.0.1:`+ports.MailSMTP+`:1025"
+      - "127.0.0.1:`+ports.MailUI+`:8025"
     networks:
       - internal
-`, hostIP)
+`+nsLabels, hostIP)
 
 	// Add databases. The labels are the only record of a database's
 	// settings between commands (loadDatabases reads them back).
@@ -686,10 +706,13 @@ services:
       %s: "%s"
 `, labelServiceType, serviceTypeDatabase, labelDatabaseType, dbConfig.Type,
 			labelDatabaseVersion, dbConfig.Version, labelDatabasePort, dbConfig.Port)
+		for key, value := range config.NamespaceLabels() {
+			labels += fmt.Sprintf("      %s: %q\n", key, value)
+		}
 		if dbConfig.Type == "mysql" {
 			compose += fmt.Sprintf(`
   %s:
-    container_name: ingot_%s
+    container_name: `+config.Prefix()+`%s
     image: mysql:%s
     restart: unless-stopped
     environment:
@@ -706,7 +729,7 @@ services:
 		} else if dbConfig.Type == "postgresql" {
 			compose += fmt.Sprintf(`
   %s:
-    container_name: ingot_%s
+    container_name: `+config.Prefix()+`%s
     image: postgres:%s
     restart: unless-stopped
     environment:
@@ -728,16 +751,16 @@ services:
 	compose += `
 volumes:
   certs:
-    name: ingot_certs
-  vhosts:
-    name: ingot_vhosts`
+    name: ` + config.CertsVolume() + `
+` + nsLabels + `  vhosts:
+    name: ` + config.VhostsVolume() + strings.TrimSuffix("\n"+nsLabels, "\n")
 
 	// Add volumes for each database
 	for _, name := range sortedDatabaseNames(databases) {
 		dbConfig := databases[name]
 		compose += fmt.Sprintf(`
   %s-%s:
-    name: ingot_%s-%s`, name, dbConfig.Version, name, dbConfig.Version)
+    name: %s`, name, dbConfig.Version, databaseVolumeName(name, dbConfig.Version)) + strings.TrimSuffix("\n"+nsLabels, "\n")
 	}
 
 	// Add networks
@@ -746,9 +769,28 @@ volumes:
 networks:
   internal:
     driver: bridge
-`
+` + nsLabels
 
 	return compose
+}
+
+// composeLabels renders labels as a compose "labels:" block indented by
+// indent, or "" when there are none, so un-namespaced compose output stays
+// as it was.
+func composeLabels(labels map[string]string, indent string) string {
+	if len(labels) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(labels))
+	for key := range labels {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	out := indent + "labels:\n"
+	for _, key := range keys {
+		out += fmt.Sprintf("%s  %s: %q\n", indent, key, labels[key])
+	}
+	return out
 }
 
 // AddDatabase adds a database service
@@ -805,6 +847,11 @@ func (m *Manager) findAvailablePort(dbType string, databases map[string]config.D
 	if dbType == "postgresql" {
 		basePort = 5432
 	}
+	// INGOT_DATABASE_PORT moves the first port, for a test run beside a
+	// real setup whose databases hold the usual ones.
+	if m.config.DatabasePort != "" {
+		fmt.Sscanf(m.config.DatabasePort, "%d", &basePort)
+	}
 
 	usedPorts := make(map[int]bool)
 	for _, db := range databases {
@@ -851,7 +898,7 @@ func (m *Manager) RemoveDatabase(name string) (string, error) {
 		marked = true
 	}
 
-	container := "ingot_" + name
+	container := config.Name(name)
 	if m.docker.ContainerExists(container) {
 		// Stop first, so the database shuts down cleanly and the kept data
 		// needs no crash recovery; rm -f alone kills it mid-write.
@@ -882,7 +929,7 @@ func (m *Manager) GetDatabases() ([]*Service, error) {
 
 	for _, name := range sortedDatabaseNames(databases) {
 		dbConfig := databases[name]
-		container := "ingot_" + name
+		container := config.Name(name)
 
 		service := &Service{
 			Name:      name,

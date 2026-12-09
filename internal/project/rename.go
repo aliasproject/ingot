@@ -23,14 +23,14 @@ func (m *Manager) RenameOldContainers(repoint func(project string) error) ([]str
 	}
 	var renamed []string
 	for _, old := range containers {
-		if !strings.HasPrefix(old, idle.LegacyContainerPrefix) {
+		if !strings.HasPrefix(old, idle.LegacyContainerPrefix()) {
 			continue
 		}
 		info, err := m.docker.InspectContainer(old)
 		if err != nil || IsPreviousContainer(old, info.Labels[idle.ProjectLabel]) {
 			continue
 		}
-		project := strings.TrimPrefix(old, idle.LegacyContainerPrefix)
+		project := strings.TrimPrefix(old, idle.LegacyContainerPrefix())
 		name := idle.ContainerName(project)
 		if m.docker.ContainerExists(name) {
 			fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Didn't rename %s: %s already exists\n", old, name)

@@ -7,13 +7,15 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/aliasproject/ingot/internal/config"
 	"github.com/aliasproject/ingot/internal/docker"
 )
 
-const (
-	// VolumeName is the Docker volume used to store ingot runtime state.
-	VolumeName = "ingot_state"
+// VolumeName is the Docker volume used to store ingot runtime state:
+// ingot_state, or ingot-<namespace>_state.
+func VolumeName() string { return config.StateVolume() }
 
+const (
 	// PauseFile is the file within VolumeName holding the pause snapshot.
 	PauseFile = "pause-state.json"
 )
@@ -49,12 +51,12 @@ func (s *Store) SavePauseState(projects, services []string) error {
 		return err
 	}
 
-	return s.docker.WriteFileToVolume(VolumeName, PauseFile, data)
+	return s.docker.WriteFileToVolume(VolumeName(), PauseFile, data)
 }
 
 // LoadPauseState returns the most recent pause snapshot, or (nil, nil) if none exists.
 func (s *Store) LoadPauseState() (*PauseState, error) {
-	data, err := s.docker.ReadFileFromVolume(VolumeName, PauseFile)
+	data, err := s.docker.ReadFileFromVolume(VolumeName(), PauseFile)
 	if err != nil {
 		if err == docker.ErrFileNotFound {
 			return nil, nil
@@ -72,5 +74,5 @@ func (s *Store) LoadPauseState() (*PauseState, error) {
 
 // ClearPauseState erases the pause snapshot after a successful resume.
 func (s *Store) ClearPauseState() error {
-	return s.docker.WriteFileToVolume(VolumeName, PauseFile, []byte("{}"))
+	return s.docker.WriteFileToVolume(VolumeName(), PauseFile, []byte("{}"))
 }

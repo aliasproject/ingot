@@ -8,11 +8,16 @@ WORKDIR /src
 COPY go.mod ./
 COPY cmd/ingot-idle ./cmd/ingot-idle
 COPY internal/idle ./internal/idle
+COPY internal/config ./internal/config
 ARG TARGETOS TARGETARCH
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags="-s -w" -o /ingot-idle ./cmd/ingot-idle
 
 FROM scratch
+# The waker filters by INGOT_NAMESPACE (internal/idle ListProjects). A
+# namespaced CLI only runs an image carrying this label: an older waker
+# would stop idle projects in every namespace, the real setup's included.
+LABEL ingot.idle.namespaces="1"
 COPY --from=build /ingot-idle /ingot-idle
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s CMD ["/ingot-idle", "healthcheck"]

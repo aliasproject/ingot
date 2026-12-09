@@ -349,16 +349,17 @@ func (h *Handler) doctorNetwork(r *doctorReport) {
 	}
 
 	if configured, detail := utils.TestDomainResolverStatus(); configured {
-		r.ok("Host resolver routes .test to ingot_dns (%s)", detail)
+		r.ok("Host resolver routes .test to %s (%s)", config.DNSContainer(), detail)
 	} else {
 		r.fail("Host resolver not configured for .test ("+detail+")", "ingot dns-setup")
 	}
 
 	probe := "ingot-doctor-probe.test"
-	if addrs, err := lookupVia(probe, "127.0.0.1:5354"); err == nil && len(addrs) > 0 {
-		r.ok("ingot_dns answers for .test on 127.0.0.1:5354 (%s -> %s)", probe, addrs[0])
+	dnsAddr := "127.0.0.1:" + h.config.Ports().DNS
+	if addrs, err := lookupVia(probe, dnsAddr); err == nil && len(addrs) > 0 {
+		r.ok("%s answers for .test on %s (%s -> %s)", config.DNSContainer(), dnsAddr, probe, addrs[0])
 	} else {
-		r.fail("ingot_dns is not answering on 127.0.0.1:5354", "ingot global restart")
+		r.fail(fmt.Sprintf("%s is not answering on %s", config.DNSContainer(), dnsAddr), "ingot global restart")
 	}
 
 	if addrs, err := lookupVia(probe, ""); err == nil && len(addrs) > 0 {
@@ -448,7 +449,7 @@ func (h *Handler) doctorServices(r *doctorReport) {
 		return
 	}
 	for _, svc := range svcs {
-		if svc.Container == services.IdleContainer {
+		if svc.Container == services.IdleContainer() {
 			continue // optional; checked in its own section (doctorIdle)
 		}
 		if svc.Status == "running" {
@@ -458,7 +459,7 @@ func (h *Handler) doctorServices(r *doctorReport) {
 		r.fail(fmt.Sprintf("%s is %s (%s)", svc.Name, svc.Status, svc.Container), "ingot global start")
 	}
 
-	for _, volume := range []string{"ingot_certs", "ingot_vhosts"} {
+	for _, volume := range []string{config.CertsVolume(), config.VhostsVolume()} {
 		if h.docker.VolumeExists(volume) {
 			r.ok("Volume %s exists", volume)
 		} else {
@@ -471,9 +472,9 @@ func (h *Handler) doctorSSL(r *doctorReport) {
 	r.section("SSL")
 
 	if h.ssl.CAExists() {
-		r.ok("CA certificate present in ingot_certs")
+		r.ok("CA certificate present in %s", config.CertsVolume())
 	} else {
-		r.fail("CA certificate missing from ingot_certs", "ingot cert install (generates the CA first)")
+		r.fail("CA certificate missing from "+config.CertsVolume(), "ingot cert install (generates the CA first)")
 		return
 	}
 
@@ -565,7 +566,7 @@ func (h *Handler) doctorProject(r *doctorReport, registryOK bool) {
 	}
 
 	domain := proj.Name + ".test"
-	if vhost, err := h.docker.ReadFileFromVolume("ingot_vhosts", proj.Name+".caddyfile"); err == nil {
+	if vhost, err := h.docker.ReadFileFromVolume(config.VhostsVolume(), proj.Name+".caddyfile"); err == nil {
 		r.ok("Caddy vhost %s.caddyfile present", proj.Name)
 		switch {
 		case strings.Contains(vhost, "import ingot_stopped"):

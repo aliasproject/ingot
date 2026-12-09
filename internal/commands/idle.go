@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aliasproject/ingot/internal/config"
 	"github.com/aliasproject/ingot/internal/idle"
 	"github.com/aliasproject/ingot/internal/project"
 	"github.com/aliasproject/ingot/internal/services"
@@ -32,8 +33,8 @@ func (h *Handler) handleIdle(args []string) error {
 	}
 	if len(args) == 0 {
 		fmt.Printf("%s: %s\n", proj.Name, h.describeIdle(proj.Idle))
-		if !h.docker.IsContainerRunning(services.IdleContainer) {
-			fmt.Println(utils.Colorize("[WARNING]", utils.ColorYellow) + " ingot_idle isn't running, so nothing is stopped or woken. Run 'ingot global start'.")
+		if !h.docker.IsContainerRunning(services.IdleContainer()) {
+			fmt.Println(utils.Colorize("[WARNING]", utils.ColorYellow) + fmt.Sprintf(" %s isn't running, so nothing is stopped or woken. Run 'ingot global start'.", config.IdleContainer()))
 		}
 		return nil
 	}
@@ -70,7 +71,7 @@ func (h *Handler) idleJSON(name, setting string) idleJSON {
 		Setting:       setting,
 		GlobalTimeout: global,
 		Description:   project.DescribeIdle(setting, global),
-		WakerRunning:  h.docker.IsContainerRunning(services.IdleContainer),
+		WakerRunning:  h.docker.IsContainerRunning(services.IdleContainer()),
 	}
 }
 
@@ -125,7 +126,7 @@ func (h *Handler) clearStopped(name string) {
 // visit: ingot_idle is running and the project wasn't stopped with `ingot
 // stop`.
 func (h *Handler) projectAsleep(name, status string) bool {
-	if status != "stopped" || !h.docker.IsContainerRunning(services.IdleContainer) {
+	if status != "stopped" || !h.docker.IsContainerRunning(services.IdleContainer()) {
 		return false
 	}
 	stopped, err := h.ssl.StoppedProjects()
@@ -145,7 +146,7 @@ func (h *Handler) formatProjectStatus(status string, asleep bool) string {
 // zero, which don't start a stopped project on a visit. Each is rewritten on
 // that project's next `ingot start`; `ingot cert repair` does them all.
 func (h *Handler) hintVhostsWithoutWake() {
-	output, err := h.docker.RunWithOutput("run", "--rm", "-v", "ingot_vhosts:/vhosts:ro", "alpine:latest",
+	output, err := h.docker.RunWithOutput("run", "--rm", "-v", config.VhostsVolume()+":/vhosts:ro", "alpine:latest",
 		"sh", "-c", "cd /vhosts && grep -LE 'import ingot_(wake|stopped)' *.caddyfile 2>/dev/null; true")
 	if err != nil {
 		return
@@ -179,19 +180,19 @@ func (h *Handler) doctorIdle(r *doctorReport) {
 
 	running, ok := h.services.IdleTimeoutSetting()
 	if !ok {
-		r.fail("ingot_idle isn't running: idle projects aren't stopped, and stopped ones aren't started on a visit",
+		r.fail(config.IdleContainer()+" isn't running: idle projects aren't stopped, and stopped ones aren't started on a visit",
 			"ingot global start (its output says why it couldn't start, e.g. the image couldn't be pulled)")
 		return
 	}
 	if h.config.IdleTimeout != "" && h.config.IdleTimeout != running {
-		r.warn(fmt.Sprintf("INGOT_IDLE_TIMEOUT is %q here but ingot_idle runs with %q", h.config.IdleTimeout, running),
+		r.warn(fmt.Sprintf("INGOT_IDLE_TIMEOUT is %q here but %s runs with %q", h.config.IdleTimeout, config.IdleContainer(), running),
 			"ingot global restart, to apply this shell's value")
 	}
-	r.ok("ingot_idle running (%s)", strings.TrimPrefix(h.describeIdle(""), "stops "))
+	r.ok("%s running (%s)", config.IdleContainer(), strings.TrimPrefix(h.describeIdle(""), "stops "))
 
-	logs, err := h.docker.RunWithOutput("logs", "--since", "24h", services.IdleContainer)
+	logs, err := h.docker.RunWithOutput("logs", "--since", "24h", services.IdleContainer())
 	if err != nil {
-		r.warn(fmt.Sprintf("Could not read ingot_idle logs: %v", err), "")
+		r.warn(fmt.Sprintf("Could not read %s logs: %v", config.IdleContainer(), err), "")
 		return
 	}
 	busy := 0

@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	ingotconfig "github.com/aliasproject/ingot/internal/config"
 )
 
 // Client provides a high-level interface to Docker operations
@@ -52,6 +54,13 @@ func NewClient() (*Client, error) {
 	}
 
 	return client, nil
+}
+
+// NewClientAt returns a client that runs the docker binary at path, without
+// checking the daemon first. For tests, which give it a fake docker
+// (internal/docker/dockertest) so they never reach a real engine.
+func NewClientAt(path string) *Client {
+	return &Client{dockerPath: path, composePath: path}
 }
 
 // CheckAvailability verifies that Docker daemon is accessible
@@ -102,6 +111,7 @@ func (c *Client) runWithEnv(env []string, args ...string) error {
 	if err := c.CheckAvailability(); err != nil {
 		return err
 	}
+	c.labelRunMounts(args)
 
 	cmd := exec.Command(c.dockerPath, args...)
 	if len(env) > 0 {
@@ -163,6 +173,7 @@ func (c *Client) RunWithOutput(args ...string) (string, error) {
 	if err := c.CheckAvailability(); err != nil {
 		return "", err
 	}
+	c.labelRunMounts(args)
 
 	cmd := exec.Command(c.dockerPath, args...)
 	output, err := cmd.CombinedOutput()
@@ -583,6 +594,9 @@ func (c *Client) CreateNetwork(name string, options ...string) error {
 	}
 
 	args := []string{"network", "create"}
+	for key, value := range ingotconfig.NamespaceLabels() {
+		args = append(args, "--label", key+"="+value)
+	}
 	args = append(args, options...)
 	args = append(args, name)
 
@@ -601,11 +615,17 @@ func (c *Client) CreateVolume(name string) error {
 		return nil // Volume already exists
 	}
 
-	return c.Run("volume", "create", name)
+	args := []string{"volume", "create"}
+	for key, value := range ingotconfig.NamespaceLabels() {
+		args = append(args, "--label", key+"="+value)
+	}
+	return c.Run(append(args, name)...)
 }
 
 // ListVolumes returns the names of the volumes matching a `docker volume ls`
-// filter (e.g. "name=ingot_"), or every volume when filter is empty.
+// filter (e.g. "name=ingot_"), or every volume when filter is empty. Only
+// volumes in this Ingot's namespace are returned (config.Owns): every caller
+// acts on what it finds, and must never reach another namespace's.
 func (c *Client) ListVolumes(filter string) ([]string, error) {
 	args := []string{"volume", "ls", "--format", "{{.Name}}"}
 	if filter != "" {
@@ -621,7 +641,47 @@ func (c *Client) ListVolumes(filter string) ([]string, error) {
 		return []string{}, nil
 	}
 
-	return strings.Split(output, "\n"), nil
+	return ownedNames(output), nil
+}
+
+// labelVolumes creates, with the namespace label, each named volume in
+// mounts ("name:/path[:ro]") that this namespace owns and that doesn't exist
+// yet. Docker would otherwise create it on first mount with no labels. A
+// no-op without a namespace, so un-namespaced runs make no extra calls.
+func (c *Client) labelVolumes(mounts ...string) {
+	if ingotconfig.Namespace() == "" {
+		return
+	}
+	for _, mount := range mounts {
+		name, _, _ := strings.Cut(mount, ":")
+		if ingotconfig.Owns(name) {
+			c.CreateVolume(name)
+		}
+	}
+}
+
+// labelRunMounts runs labelVolumes on the -v mounts of a `docker run`.
+func (c *Client) labelRunMounts(args []string) {
+	if len(args) == 0 || args[0] != "run" || ingotconfig.Namespace() == "" {
+		return
+	}
+	for i := 1; i+1 < len(args); i++ {
+		if args[i] == "-v" {
+			c.labelVolumes(args[i+1])
+		}
+	}
+}
+
+// ownedNames splits `docker ... --format {{.Name}}` output into names and
+// keeps the ones this Ingot's namespace owns.
+func ownedNames(output string) []string {
+	names := []string{}
+	for _, name := range strings.Split(output, "\n") {
+		if ingotconfig.Owns(name) {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // RemoveVolume removes a Docker volume
@@ -657,7 +717,7 @@ func (c *Client) RunContainer(config *ContainerConfig) error {
 		args = append(args, "--user", config.User)
 	}
 
-	// Add volumes
+	// Add volumes (Run creates a namespace's missing ones with the label)
 	for _, volume := range config.Volumes {
 		args = append(args, "-v", volume)
 	}
@@ -672,9 +732,15 @@ func (c *Client) RunContainer(config *ContainerConfig) error {
 		args = append(args, "-e", fmt.Sprintf("%s=%s", key, value))
 	}
 
-	// Add labels
+	// Add labels, and mark the container with this Ingot's namespace
+	// (none without one).
 	for key, value := range config.Labels {
 		args = append(args, "--label", fmt.Sprintf("%s=%s", key, value))
+	}
+	for key, value := range ingotconfig.NamespaceLabels() {
+		if _, set := config.Labels[key]; !set {
+			args = append(args, "--label", fmt.Sprintf("%s=%s", key, value))
+		}
 	}
 
 	// Add DNS servers
@@ -725,7 +791,10 @@ func (c *Client) Compose(composeContent string, args ...string) error {
 	return nil
 }
 
-// ListContainers lists containers matching the filter
+// ListContainers lists containers matching the filter. Only containers in
+// this Ingot's namespace are returned (config.Owns): callers stop, rename and
+// remove what they find, and a test run must never reach the real setup's
+// containers, nor the real setup a test run's.
 func (c *Client) ListContainers(filter string) ([]string, error) {
 	args := []string{"ps", "-a", "--format", "{{.Names}}"}
 	if filter != "" {
@@ -741,7 +810,7 @@ func (c *Client) ListContainers(filter string) ([]string, error) {
 		return []string{}, nil
 	}
 
-	return strings.Split(output, "\n"), nil
+	return ownedNames(output), nil
 }
 
 // PullImage pulls a Docker image
@@ -750,6 +819,12 @@ func (c *Client) PullImage(image string, callback func(string)) error {
 		return c.StreamOutput(callback, "pull", image)
 	}
 	return c.Run("pull", image)
+}
+
+// ImageLabel returns the value of one label on a local image, "" when the
+// image doesn't carry it.
+func (c *Client) ImageLabel(image, label string) (string, error) {
+	return c.RunWithOutput("image", "inspect", image, "--format", fmt.Sprintf("{{index .Config.Labels %q}}", label))
 }
 
 // GetImageID returns the local image ID (sha256:...) that a reference
@@ -848,6 +923,7 @@ func (c *Client) CopyToContainer(container, destination string, data []byte) err
 // throwaway container. The volume is created automatically by the mount if it
 // doesn't already exist, and so are any parent directories in filePath.
 func (c *Client) WriteFileToVolume(volumeName, filePath string, data []byte) error {
+	c.labelVolumes(volumeName) // it runs docker directly, not through Run
 	target := "/state/" + filePath
 	cmd := exec.Command(c.dockerPath, "run", "--rm", "-i",
 		"-v", volumeName+":/state",

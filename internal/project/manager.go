@@ -305,21 +305,35 @@ const BuildArgEnvPrefix = "INGOT_BUILD_ARG_"
 // SecretBuildArgFromEnv returns INGOT_BUILD_ARG_<KEY>, or "". The key is
 // upper-cased, since IsSecretBuildArg matches names in any case.
 func SecretBuildArgFromEnv(key string) string {
-	return os.Getenv(BuildArgEnvPrefix + strings.ToUpper(key))
+	value, _ := SecretBuildArgEnv(key)
+	return value
+}
+
+// SecretBuildArgEnv is SecretBuildArgFromEnv, with whether the variable is
+// set at all: set but empty means "build without it".
+func SecretBuildArgEnv(key string) (string, bool) {
+	return os.LookupEnv(BuildArgEnvPrefix + strings.ToUpper(key))
 }
 
 // resolveBuildArgs fills in secret build args that have no value (because
 // the label only kept their names) from INGOT_BUILD_ARG_<KEY>, or else by
 // asking, the same way promptForBuildArgs did when the project was first set
-// up. A blank answer builds without the arg, with a warning.
-func resolveBuildArgs(args map[string]string) map[string]string {
+// up. A blank answer builds without the arg, with a warning. Without a
+// terminal it fails, naming the variable to set.
+func resolveBuildArgs(args map[string]string) (map[string]string, error) {
 	resolved := make(map[string]string, len(args))
 	for _, key := range slices.Sorted(maps.Keys(args)) {
 		value := args[key]
 		if value == "" && IsSecretBuildArg(key) {
-			value = SecretBuildArgFromEnv(key)
-			if value == "" {
-				value = utils.GetInput(fmt.Sprintf("  %s for the image build (not saved; set %s%s to skip this prompt): ", key, BuildArgEnvPrefix, strings.ToUpper(key)))
+			var set bool
+			value, set = SecretBuildArgEnv(key)
+			if value == "" && !set {
+				var err error
+				env := BuildArgEnvPrefix + strings.ToUpper(key)
+				value, err = utils.Ask(fmt.Sprintf("  %s for the image build (not saved; set %s to skip this prompt): ", key, env), env+"=<value> in the environment (empty to build without it)")
+				if err != nil {
+					return nil, err
+				}
 			}
 			if value == "" {
 				fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Building without %s\n", key)
@@ -329,7 +343,7 @@ func resolveBuildArgs(args map[string]string) map[string]string {
 			resolved[key] = value
 		}
 	}
-	return resolved
+	return resolved, nil
 }
 
 // splitBuildArgs separates secret build args, which docker.Client.BuildImage
@@ -759,7 +773,7 @@ func (m *Manager) List() ([]*Project, error) {
 
 		name := info.Labels["ingot.project.name"]
 		if name == "" {
-			name = strings.TrimPrefix(strings.TrimPrefix(containerName, idle.ContainerPrefix), idle.LegacyContainerPrefix)
+			name = strings.TrimPrefix(strings.TrimPrefix(containerName, idle.ContainerPrefix()), idle.LegacyContainerPrefix())
 		}
 
 		runtime := info.Labels[runtimeLabel]
@@ -842,7 +856,7 @@ func (m *Manager) StartNamed(containerNames []string) ([]string, error) {
 	started := make([]string, 0, len(containerNames))
 	for _, name := range containerNames {
 		// Paused before `global refresh` renamed it.
-		if renamed := idle.ContainerPrefix + strings.TrimPrefix(name, idle.LegacyContainerPrefix); strings.HasPrefix(name, idle.LegacyContainerPrefix) && !m.docker.ContainerExists(name) && m.docker.ContainerExists(renamed) {
+		if renamed := idle.ContainerPrefix() + strings.TrimPrefix(name, idle.LegacyContainerPrefix()); strings.HasPrefix(name, idle.LegacyContainerPrefix()) && !m.docker.ContainerExists(name) && m.docker.ContainerExists(renamed) {
 			name = renamed
 		}
 		if err := m.docker.StartContainer(name); err != nil {
@@ -983,8 +997,14 @@ type ProjectStatus struct {
 }
 
 // localBuildImage is a Dockerfile project's image tag, mirroring
-// production's local/{site}:latest convention.
+// production's local/{site}:latest convention. With INGOT_NAMESPACE the
+// tag carries the namespace, so a test run's build never replaces the
+// image a real project of the same name runs.
 func localBuildImage(project *Project) string {
+	if config.Namespace() != "" {
+		// Lower-cased: a repository name can't hold capitals.
+		return fmt.Sprintf("local/%s:latest", strings.ToLower(config.Name(project.Name)))
+	}
 	return fmt.Sprintf("local/%s:latest", project.Name)
 }
 
@@ -1000,13 +1020,18 @@ func (m *Manager) needsBuild(project *Project) bool {
 // prepareBuild collects secret build-arg values (which may prompt) before a
 // caller removes the old container, so a Ctrl-C or blank answer can't leave
 // the project with no container. A no-op unless createContainer will build.
-func (m *Manager) prepareBuild(project *Project) {
+func (m *Manager) prepareBuild(project *Project) error {
 	if project.buildArgValues == nil && m.needsBuild(project) {
+		values, err := resolveBuildArgs(project.BuildArgs)
+		if err != nil {
+			return err
+		}
 		// Pin the decision, so resolveImage builds with these values even
 		// if its own needsBuild check would now disagree.
 		project.rebuildImage = true
-		project.buildArgValues = resolveBuildArgs(project.BuildArgs)
+		project.buildArgValues = values
 	}
+	return nil
 }
 
 // resolveImage figures out which image a project's container should run,
@@ -1040,7 +1065,11 @@ func (m *Manager) resolveImage(project *Project) (string, error) {
 			}
 			values := project.buildArgValues
 			if values == nil {
-				values = resolveBuildArgs(project.BuildArgs)
+				resolved, err := resolveBuildArgs(project.BuildArgs)
+				if err != nil {
+					return "", err
+				}
+				values = resolved
 			}
 			plain, secret := splitBuildArgs(values)
 			if err := m.docker.BuildImage(&docker.BuildConfig{
@@ -1075,7 +1104,7 @@ func (m *Manager) resolveImage(project *Project) (string, error) {
 func (m *Manager) ImageReference(project *Project) string {
 	if project.ImageType == "custom" {
 		if project.ImageSource == "build" {
-			return fmt.Sprintf("local/%s:latest", project.Name)
+			return localBuildImage(project)
 		}
 		return project.ImageURL
 	}
@@ -1196,10 +1225,10 @@ func (m *Manager) runContainer(project *Project, image string) error {
 	// Resolve the DNS container's live IP on the internal network rather than
 	// relying on a hardcoded address that may belong to a different container.
 	dnsServers := []string{"1.1.1.1", "8.8.8.8"} // fallback to public resolvers
-	if dnsIP, err := m.docker.GetContainerIP("ingot_dns", networkConfig.BridgeName); err == nil && dnsIP != "" {
+	if dnsIP, err := m.docker.GetContainerIP(config.DNSContainer(), networkConfig.BridgeName); err == nil && dnsIP != "" {
 		dnsServers = []string{dnsIP, "1.1.1.1", "8.8.8.8"}
 	} else {
-		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Could not resolve ingot_dns IP (%v); falling back to public DNS. .test domains will not resolve.\n", err)
+		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Could not resolve %s IP (%v); falling back to public DNS. .test domains will not resolve.\n", config.DNSContainer(), err)
 	}
 
 	// Inject the project's user env vars (`ingot env set`) the same way
@@ -1359,10 +1388,10 @@ func (m *Manager) getRunningDatabases() ([]string, error) {
 	var databases []string
 	for _, container := range containers {
 		// ingot_mysql -> mysql
-		if !strings.HasPrefix(container, "ingot_") || !m.docker.IsContainerRunning(container) {
+		if !config.Owns(container) || !m.docker.IsContainerRunning(container) {
 			continue
 		}
-		databases = append(databases, strings.TrimPrefix(container, "ingot_"))
+		databases = append(databases, strings.TrimPrefix(container, config.Prefix()))
 	}
 	sort.Strings(databases)
 

@@ -100,7 +100,7 @@ func TestShownPHPVersion(t *testing.T) {
 	}
 }
 
-func TestTakeNameFlag(t *testing.T) {
+func TestSetupFlagsName(t *testing.T) {
 	cases := []struct {
 		args     []string
 		name     string
@@ -117,9 +117,13 @@ func TestTakeNameFlag(t *testing.T) {
 		{[]string{"--name", ""}, "", nil, true},
 	}
 	for _, c := range cases {
-		name, rest, err := takeNameFlag(c.args)
+		f, rest, err := takeSetupFlags(c.args)
+		name := f.name
+		if err != nil {
+			rest = nil
+		}
 		if (err != nil) != c.wantsErr || name != c.name || !reflect.DeepEqual(rest, c.rest) {
-			t.Errorf("takeNameFlag(%q) = %q, %q, %v; want %q, %q, error %v", c.args, name, rest, err, c.name, c.rest, c.wantsErr)
+			t.Errorf("takeSetupFlags(%q) = %q, %q, %v; want %q, %q, error %v", c.args, name, rest, err, c.name, c.rest, c.wantsErr)
 		}
 	}
 }

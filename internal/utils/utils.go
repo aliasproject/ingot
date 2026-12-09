@@ -10,34 +10,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	ingotconfig "github.com/aliasproject/ingot/internal/config"
 )
 
-// PromptYesNo prompts the user for a yes/no answer
-func PromptYesNo(prompt string) bool {
-	fmt.Printf("%s (y/n): ", prompt)
-
-	scanner := bufio.NewScanner(os.Stdin)
-	if scanner.Scan() {
-		response := strings.ToLower(strings.TrimSpace(scanner.Text()))
-		return response == "y" || response == "yes"
-	}
-
-	return false
-}
-
-// SelectOption presents options and returns the user's selection. If input
-// ends before a valid choice (stdin closed, as in a script), it says so and
-// exits with status 1 rather than asking again for ever.
-func SelectOption(prompt string, options []string) string {
-	choice, ok := selectFrom(os.Stdin, prompt, options)
-	if !ok {
-		fmt.Fprintf(os.Stderr, "\nNo answer to %q: input ended. Run it in a terminal, or pass the choice as an argument if the command takes one.\n", prompt)
-		os.Exit(1)
-	}
-	return choice
-}
-
-// selectFrom is SelectOption reading from r. ok is false when r ends before
+// selectFrom asks prompt and reads a choice from r. ok is false when r ends before
 // a valid choice.
 func selectFrom(r io.Reader, prompt string, options []string) (choice string, ok bool) {
 	if len(options) == 0 {
@@ -53,13 +30,19 @@ func selectFrom(r io.Reader, prompt string, options []string) (choice string, ok
 		fmt.Printf("%d. %s\n", i+1, option)
 	}
 
-	scanner := bufio.NewScanner(r)
+	// A bufio.Reader, not a Scanner: a Scanner reads ahead, and the lines
+	// after this answer belong to the next question.
+	br, isReader := r.(*bufio.Reader)
+	if !isReader {
+		br = bufio.NewReader(r)
+	}
 	for {
 		fmt.Print("Choice: ")
-		if !scanner.Scan() {
+		line, err := br.ReadString('\n')
+		if err != nil && line == "" {
 			return "", false
 		}
-		input := strings.TrimSpace(scanner.Text())
+		input := strings.TrimSpace(line)
 
 		// Try to parse as number
 		if n, err := strconv.Atoi(input); err == nil {
@@ -168,6 +151,9 @@ func FormatStatus(status string) string {
 
 // CleanupDNS removes DNS resolver configuration
 func CleanupDNS() error {
+	if err := ingotconfig.RefuseHostChange("dns-cleanup"); err != nil {
+		return err
+	}
 	switch runtime.GOOS {
 	case "darwin":
 		return cleanupDNSMacOS()
@@ -249,8 +235,18 @@ func TestDomainResolverStatus() (configured bool, detail string) {
 	}
 }
 
-// SetupTestDomainResolver sets up DNS resolver for .test domains
+// dnsPort is the host port ingot_dns publishes (INGOT_DNS_PORT, default
+// 5354), which the host resolver is pointed at.
+func dnsPort() string {
+	return ingotconfig.Get().Ports().DNS
+}
+
+// SetupTestDomainResolver sets up DNS resolver for .test domains. It changes
+// the host, so it refuses to run with INGOT_NAMESPACE set.
 func SetupTestDomainResolver() error {
+	if err := ingotconfig.RefuseHostChange("dns-setup"); err != nil {
+		return err
+	}
 	switch runtime.GOOS {
 	case "darwin":
 		return setupTestDomainResolverMacOS()
@@ -264,7 +260,7 @@ func SetupTestDomainResolver() error {
 // setupTestDomainResolverMacOS sets up DNS resolver for .test domains on macOS
 func setupTestDomainResolverMacOS() error {
 	resolverFile := "/etc/resolver/test"
-	content := "port 5354\nnameserver 127.0.0.1\n"
+	content := "port " + dnsPort() + "\nnameserver 127.0.0.1\n"
 
 	// Check if already configured correctly
 	if data, err := os.ReadFile(resolverFile); err == nil && string(data) == content {
@@ -304,7 +300,7 @@ func setupTestDomainResolverLinux() error {
 	PrintWarning("Could not automatically configure DNS for .test domains")
 	fmt.Println("\nTo manually configure DNS for .test domains, add this to your DNS configuration:")
 	fmt.Println("  Domain: .test")
-	fmt.Println("  DNS Server: 127.0.0.1:5354")
+	fmt.Println("  DNS Server: 127.0.0.1:" + dnsPort())
 	fmt.Println("\nAlternatively, you can add entries to /etc/hosts for each project:")
 	fmt.Println("  127.0.0.1  myproject.test")
 
@@ -319,14 +315,11 @@ func setupSystemdResolved() error {
 	}
 
 	// Create configuration for .test domain
-	config := `[Resolve]
-DNS=127.0.0.1:5354
-Domains=~test
-`
+	resolved := "[Resolve]\nDNS=127.0.0.1:" + dnsPort() + "\nDomains=~test\n"
 
 	// Write configuration file
 	cmd := exec.Command("sudo", "tee", "/etc/systemd/resolved.conf.d/ingot.conf")
-	cmd.Stdin = strings.NewReader(config)
+	cmd.Stdin = strings.NewReader(resolved)
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("failed to write resolved configuration: %w", err)
 	}
@@ -354,11 +347,11 @@ func setupDnsmasq() error {
 	}
 
 	// Create configuration for .test domain
-	config := "server=/test/127.0.0.1#5354\n"
+	dnsmasq := "server=/test/127.0.0.1#" + dnsPort() + "\n"
 
 	// Write configuration file
 	cmd := exec.Command("sudo", "tee", "/etc/dnsmasq.d/ingot.conf")
-	cmd.Stdin = strings.NewReader(config)
+	cmd.Stdin = strings.NewReader(dnsmasq)
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("failed to write dnsmasq configuration: %w", err)
 	}
@@ -388,18 +381,6 @@ func EnsureDirectory(path string) error {
 	}
 
 	return nil
-}
-
-// GetInput prompts the user for input and returns the trimmed response
-func GetInput(prompt string) string {
-	fmt.Print(prompt)
-
-	scanner := bufio.NewScanner(os.Stdin)
-	if scanner.Scan() {
-		return strings.TrimSpace(scanner.Text())
-	}
-
-	return ""
 }
 
 // RunCommand executes a command and returns the output

@@ -289,7 +289,7 @@ func (h *Handler) statusJSON() statusJSON {
 		Installed: h.config.IsInstalled(),
 		Binary:    config.IngotBinary,
 		Services:  []serviceJSON{},
-		Network:   networkJSON{DNSPort: "5354"},
+		Network:   networkJSON{DNSPort: h.config.Ports().DNS},
 	}
 	if svcs, err := h.services.Status(); err == nil {
 		out.Services = servicesJSON(svcs)

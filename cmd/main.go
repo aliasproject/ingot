@@ -12,8 +12,19 @@ import (
 )
 
 func main() {
+	// A bad INGOT_NAMESPACE or port setting would make names or ports that
+	// collide with the real setup's, so nothing runs with one.
+	if err := config.ValidateNamespace(); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+
 	// Initialize configuration
 	cfg := config.Get()
+	if err := cfg.ValidatePorts(); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
 
 	// Initialize Docker client
 	dockerClient, err := docker.NewClient()
@@ -50,6 +61,13 @@ func main() {
 	// Create command handler
 	handler := commands.NewHandler(dockerClient, cfg)
 
+	// --yes is read here too: the first-run installer below runs before
+	// Execute and asks its own confirmation.
+	if rest, yes := commands.TakeYesFlag(os.Args[1:]); yes {
+		utils.AssumeYes = true
+		os.Args = append(os.Args[:1:1], rest...)
+	}
+
 	// Check if this is an install command
 	if len(os.Args) > 1 && os.Args[1] == "install" {
 		if err := handler.Execute(os.Args); err != nil {
@@ -61,9 +79,13 @@ func main() {
 
 	// Check for first-time installation. version and doctor never
 	// install anything, and --json output is only ever the JSON: neither
-	// runs the installer, whose banners would go to stdout.
+	// runs the installer, whose banners would go to stdout. Not in a
+	// namespace either: the installer changes the host (binary, resolver,
+	// trust store), and a namespaced run is a test beside the real setup,
+	// which needs no install.
 	noDocker, _ := commands.NoDockerCommand(os.Args[1:])
-	if !cfg.IsInstalled() && noDocker == "" && commands.WantsJSON(os.Args[1:]) {
+	needsInstall := !cfg.IsInstalled() && noDocker == "" && config.Namespace() == ""
+	if needsInstall && commands.WantsJSON(os.Args[1:]) {
 		// status reports "installed": false itself; anything else fails
 		// without touching stdout.
 		if len(os.Args) > 1 && (os.Args[1] == "status" || os.Args[1] == "--json" && len(os.Args) > 2 && os.Args[2] == "status") {
@@ -76,7 +98,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "Error: Ingot isn't set up yet. Run 'ingot install' first")
 		os.Exit(1)
 	}
-	if !cfg.IsInstalled() && noDocker == "" {
+	if needsInstall {
 		fmt.Println(utils.Colorize("[INGOT]", utils.ColorCyan) + " Welcome to Ingot! Installing for first-time use...")
 		installer := commands.NewInstaller(dockerClient, cfg, handler.GetServices(), handler.GetSSL())
 		if err := installer.Install(); err != nil {

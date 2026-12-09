@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -85,8 +86,25 @@ func (h *Handler) Execute(args []string) error {
 		return h.handleDefaultCommand()
 	}
 
+	rest, yes := takeYesFlag(args[1:])
+	if yes {
+		utils.AssumeYes = true
+	}
+	args = append(args[:1:1], rest...)
+	if len(args) < 2 {
+		return h.handleDefaultCommand()
+	}
+
 	command := args[1]
 	commandArgs := args[2:]
+
+	// A namespaced Ingot shares the host with the real one: refuse what
+	// would change it before any prompt or sudo.
+	if action := hostChangingCommand(args[1:]); action != "" {
+		if err := config.RefuseHostChange(action); err != nil {
+			return err
+		}
+	}
 
 	// Handle compound commands
 	switch command {
@@ -185,6 +203,24 @@ func (h *Handler) Execute(args []string) error {
 	}
 }
 
+// hostChangingCommand names the command in args (without the program name)
+// when it changes the host rather than Docker: the trust store, the DNS
+// resolver or the installed binary. "" for every other command.
+func hostChangingCommand(args []string) string {
+	if len(args) == 0 {
+		return ""
+	}
+	switch args[0] {
+	case "install", "uninstall", "update", "dns-setup", "dns-cleanup":
+		return args[0]
+	case "cert":
+		if len(args) > 1 && args[1] == "install" {
+			return "cert install"
+		}
+	}
+	return ""
+}
+
 // handleDefaultCommand shows status or help when no command is specified
 func (h *Handler) handleDefaultCommand() error {
 	project, err := h.projects.GetCurrentProject()
@@ -275,7 +311,7 @@ func (h *Handler) handleDatabaseCommand(args []string) error {
 		return h.handleDatabaseAdd(args[1:])
 
 	case "remove", "rm":
-		return h.handleDatabaseRemove()
+		return h.handleDatabaseRemove(args[1:])
 
 	case "list", "ls":
 		return h.handleDatabaseList()
@@ -289,7 +325,8 @@ func (h *Handler) handleDatabaseCommand(args []string) error {
 func printDatabaseUsage() {
 	fmt.Printf(`Usage:
   ingot database add [type] [version]   Add a database service; asks for what you leave out
-  ingot database remove                 Remove a database service (its data is kept)
+  ingot database remove [type]          Remove a database service (its data is kept);
+                                        asks which when you leave it out
   ingot database list                   List database services
 
 Types and versions, newest first:
@@ -546,7 +583,7 @@ func (h *Handler) handleCertRenew(args []string) error {
 	}
 
 	if renewed > 0 {
-		if h.docker.IsContainerRunning("ingot_proxy") {
+		if h.docker.IsContainerRunning(config.ProxyContainer()) {
 			if err := h.ssl.ReloadCaddy(); err != nil {
 				errs = append(errs, fmt.Sprintf("failed to reload Caddy: %v. Run 'ingot global restart' to load the new certificates", err))
 			}
@@ -660,7 +697,9 @@ func (h *Handler) handleCheckUpdate() error {
 
 // handleUninstall uninstalls Ingot
 func (h *Handler) handleUninstall() error {
-	if !utils.PromptYesNo("Are you sure you want to uninstall Ingot?") {
+	if ok, err := utils.Confirm("Are you sure you want to uninstall Ingot?"); err != nil {
+		return err
+	} else if !ok {
 		fmt.Println("Uninstall cancelled")
 		return nil
 	}
@@ -706,10 +745,11 @@ func (h *Handler) handleInit(args []string) error {
 
 // handleStart starts the current project
 func (h *Handler) handleStart(args ...string) error {
-	name, args, err := takeNameFlag(args)
+	flags, args, err := takeSetupFlags(args)
 	if err != nil {
 		return err
 	}
+	name := flags.name
 	if name != "" {
 		if err := h.projects.UseName(name); err != nil {
 			return err
@@ -741,9 +781,13 @@ func (h *Handler) handleStart(args ...string) error {
 	// that's irrelevant for two of the three choices. Only prompted on
 	// first start. Mirrors production Alios's prebuilt/custom-Dockerfile/
 	// custom-pull choice (see project.ImageChoice).
+	if proj.Status != "not initialized" && flags.any() {
+		fmt.Printf(utils.Colorize("[INFO]", utils.ColorBlue)+" '%s' is already set up, so --image, --mount, --port, --server-root and --build-arg are ignored. Change them with 'ingot image', 'ingot mount', 'ingot port' and 'ingot server-root'\n", proj.Name)
+	}
+
 	var imageChoice project.ImageChoice
 	if proj.Status == "not initialized" && proj.IsApp() {
-		choice, err := h.chooseAppImage(proj)
+		choice, err := h.chooseAppImage(proj, flags)
 		if err != nil {
 			return err
 		}
@@ -762,42 +806,66 @@ func (h *Handler) handleStart(args ...string) error {
 		}
 
 		useDockerfile := false
-		if project.HasDockerfile(proj.Path) {
+		mode := flags.image
+		if mode == "" && project.HasDockerfile(proj.Path) {
 			// A Laravel for Rust app's Dockerfile is usually its release
 			// build, which recompiles everything on each rebuild, so offer
 			// the dev image first.
-			options := []string{
-				"Use this project's Dockerfile",
-				"Use a prebuilt image",
-				"Pull a different image",
-			}
+			const (
+				dockerfile = "Use this project's Dockerfile"
+				prebuilt   = "Use a prebuilt image"
+				devImage   = "Use the Laravel for Rust dev image"
+				pull       = "Pull a different image"
+			)
+			options := []string{dockerfile, prebuilt, pull}
 			if !proj.IsPHP() {
-				options = []string{
-					"Use the Laravel for Rust dev image",
-					"Use this project's Dockerfile",
-					"Pull a different image",
+				options = []string{devImage, dockerfile, pull}
+			}
+			choice, err := utils.Choose("A Dockerfile was found in this project. How should it be used?", options, imageFlagHint)
+			if err != nil {
+				return err
+			}
+			mode = map[string]string{dockerfile: "dockerfile", prebuilt: "prebuilt", devImage: "prebuilt", pull: "pull"}[choice]
+		}
+		switch mode {
+		case "dockerfile":
+			if !project.HasDockerfile(proj.Path) {
+				return fmt.Errorf("--image dockerfile: no Dockerfile found in %s", proj.Path)
+			}
+			imageChoice.ImageType = "custom"
+			imageChoice.ImageSource = "build"
+			imageChoice.DockerfilePath = "Dockerfile"
+			imageChoice.BuildContext = "."
+			buildArgs, err := promptForBuildArgs(filepath.Join(proj.Path, "Dockerfile"), flags.buildArgs)
+			if err != nil {
+				return err
+			}
+			imageChoice.BuildArgs = buildArgs
+			useDockerfile = true
+		case "pull":
+			imageChoice.ImageType = "custom"
+			imageChoice.ImageSource = "pull"
+			imageChoice.ImageURL = flags.imageURL
+			if imageChoice.ImageURL == "" {
+				url, err := utils.Ask("Image to pull (e.g. myuser/myimage:tag): ", pullURLFlagHint)
+				if err != nil {
+					return err
 				}
+				if url == "" {
+					return fmt.Errorf("no image specified")
+				}
+				imageChoice.ImageURL = url
 			}
-			choice := utils.SelectOption("A Dockerfile was found in this project. How should it be used?", options)
-			switch choice {
-			case "Use this project's Dockerfile":
-				imageChoice.ImageType = "custom"
-				imageChoice.ImageSource = "build"
-				imageChoice.DockerfilePath = "Dockerfile"
-				imageChoice.BuildContext = "."
-				imageChoice.BuildArgs = promptForBuildArgs(filepath.Join(proj.Path, "Dockerfile"))
-				useDockerfile = true
-			case "Pull a different image":
-				imageChoice.ImageType = "custom"
-				imageChoice.ImageSource = "pull"
-				imageChoice.ImageURL = utils.GetInput("Image to pull (e.g. myuser/myimage:tag): ")
+		}
+		// A Laravel for Rust app's own image is usually a release build
+		// with its binary in the WORKDIR: mounting the folder over it
+		// would hide the binary.
+		if project.ChoosesMount(proj.Runtime, imageChoice.ImageType) {
+			mount, err := chooseMount(flags.mount, imageChoice.ImageSource == "pull")
+			if err != nil {
+				return err
 			}
-			// A Laravel for Rust app's own image is usually a release build
-			// with its binary in the WORKDIR: mounting the folder over it
-			// would hide the binary.
-			if project.ChoosesMount(proj.Runtime, imageChoice.ImageType) {
-				imageChoice.Mount = promptForMount(imageChoice.ImageSource == "pull")
-			}
+			imageChoice.Mount = mount
 		}
 
 		if proj.IsPHP() && !useDockerfile && imageChoice.ImageType != "custom" {
@@ -817,17 +885,39 @@ func (h *Handler) handleStart(args ...string) error {
 	if !proj.IsPHP() && len(args) > 0 && project.ValidatePHPVersion(args[0]) {
 		fmt.Printf(utils.Colorize("[INFO]", utils.ColorBlue)+" Ignoring PHP %s: '%s' is %s\n", args[0], proj.Name, proj.Kind())
 	}
+	var promptErr error
 	phpVersion := startPHPVersion(proj, imageChoice, args, func() string {
-		return utils.SelectOption("Select PHP Version", project.GetAvailablePHPVersions())
+		version, err := utils.Choose("Select PHP Version", project.GetAvailablePHPVersions(), phpVersionHint)
+		promptErr = err
+		return version
 	})
+	if promptErr != nil {
+		return promptErr
+	}
 
 	// Collect server root path (default to "/app")
 	serverRoot := "/app/public"
 	if proj.Status == "not initialized" && proj.IsPHP() {
-		// Only prompt for server root on first start
-		input := utils.GetInput("Enter server root path (default: /app/public): ")
+		// Only asked on first start
+		input := flags.serverRoot
+		if input == "" {
+			input, err = utils.Ask("Enter server root path (default: /app/public): ", serverRootFlagHint)
+			if err != nil {
+				return err
+			}
+		}
 		if input != "" {
 			serverRoot = input
+		}
+	} else if flags.serverRoot != "" && proj.Status == "not initialized" {
+		fmt.Printf(utils.Colorize("[INFO]", utils.ColorBlue)+" Ignoring --server-root: '%s' is %s, which serves its own files\n", proj.Name, proj.Kind())
+	}
+	if proj.Status == "not initialized" {
+		if flags.port != "" && imageChoice.Port == "" {
+			fmt.Println(utils.Colorize("[INFO]", utils.ColorBlue) + " Ignoring --port: only an app on its own image listens on a port of its choosing")
+		}
+		if flags.mount != "" && imageChoice.Mount == "" {
+			fmt.Println(utils.Colorize("[INFO]", utils.ColorBlue) + " Ignoring --mount: this image always gets the project folder at /app")
 		}
 	}
 
@@ -964,38 +1054,12 @@ func (h *Handler) renameOldContainers() {
 	if len(renamed) == 0 {
 		return
 	}
-	if h.docker.IsContainerRunning("ingot_proxy") {
+	if h.docker.IsContainerRunning(config.ProxyContainer()) {
 		if err := h.ssl.ReloadCaddy(); err != nil {
 			fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Couldn't reload Caddy after renaming project containers: %v. Run 'ingot global restart'.\n", err)
 		}
 	}
 	fmt.Printf(utils.Colorize("[INFO]", utils.ColorBlue)+" Renamed %d project container(s) from ingot_php_<name> to ingot_project_<name>\n", len(renamed))
-}
-
-// takeNameFlag takes `--name <name>` or `--name=<name>` out of start's
-// arguments, leaving the rest (a PHP version) in order.
-func takeNameFlag(args []string) (name string, rest []string, err error) {
-	for i := 0; i < len(args); i++ {
-		switch a := args[i]; {
-		case a == "--name":
-			if i+1 >= len(args) {
-				return "", nil, fmt.Errorf("--name needs a project name, for example: ingot start --name myapp")
-			}
-			name = args[i+1]
-			if name == "" {
-				return "", nil, fmt.Errorf("--name needs a project name, for example: ingot start --name myapp")
-			}
-			i++
-		case strings.HasPrefix(a, "--name="):
-			name = strings.TrimPrefix(a, "--name=")
-			if name == "" {
-				return "", nil, fmt.Errorf("--name needs a project name, for example: ingot start --name myapp")
-			}
-		default:
-			rest = append(rest, a)
-		}
-	}
-	return name, rest, nil
 }
 
 // startPHPVersion is the PHP version `ingot start` asks Start for. A
@@ -1037,35 +1101,59 @@ func shownPHPVersion(chosen, stored, defaultVersion string) string {
 // private package registry) isn't necessarily something the user wants used
 // for an arbitrary local build without being asked first. Returns nil if the
 // Dockerfile declares no such ARGs.
-func promptForBuildArgs(dockerfilePath string) map[string]string {
+//
+// given holds --build-arg values; an arg there isn't asked for, and an
+// empty value builds without it.
+func promptForBuildArgs(dockerfilePath string, given map[string]string) (map[string]string, error) {
 	argNames := project.DetectBuildArgs(dockerfilePath)
+	// Before the early return, so a typo is reported even when the
+	// Dockerfile needs no args at all.
+	for _, name := range slices.Sorted(maps.Keys(given)) {
+		if !slices.Contains(argNames, name) {
+			fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" --build-arg %s isn't used: --build-arg only sets ARGs the Dockerfile declares without a default\n", name)
+		}
+	}
 	if len(argNames) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	fmt.Println("This Dockerfile declares build arguments with no default value:")
 	buildArgs := make(map[string]string)
 	for _, name := range argNames {
+		if value, ok := given[name]; ok {
+			if value != "" {
+				fmt.Printf("  %s: from --build-arg\n", name)
+				buildArgs[name] = value
+			}
+			continue
+		}
 		if project.IsSecretBuildArg(name) {
-			if value := project.SecretBuildArgFromEnv(name); value != "" {
+			// Set but empty builds without it, as on a rebuild.
+			if value, set := project.SecretBuildArgEnv(name); value != "" {
 				fmt.Printf("  %s: using %s%s\n", name, project.BuildArgEnvPrefix, strings.ToUpper(name))
 				buildArgs[name] = value
 				continue
+			} else if set {
+				fmt.Printf("  %s: %s%s is empty, building without it\n", name, project.BuildArgEnvPrefix, strings.ToUpper(name))
+				continue
 			}
 		}
-		value := utils.GetInput(fmt.Sprintf("  %s (leave blank to skip): ", name))
+		value, err := utils.Ask(fmt.Sprintf("  %s (leave blank to skip): ", name), fmt.Sprintf("--build-arg %s=<value> (or %s= to build without it)", name, name))
+		if err != nil {
+			return nil, err
+		}
 		if value != "" {
 			buildArgs[name] = value
 		}
 	}
-	return buildArgs
+	return buildArgs, nil
 }
 
 // chooseAppImage asks, on a new app project's first start, which image to
 // run and which port the app listens on. An app has no prebuilt image, so
 // it's the project's Dockerfile or one to pull. If detection got it wrong,
 // it can run as PHP instead.
-func (h *Handler) chooseAppImage(proj *project.Project) (project.ImageChoice, error) {
+func (h *Handler) chooseAppImage(proj *project.Project, flags setupFlags) (project.ImageChoice, error) {
 	const (
 		useDockerfile = "Use this project's Dockerfile"
 		pullImage     = "Pull an image"
@@ -1080,17 +1168,38 @@ func (h *Handler) chooseAppImage(proj *project.Project) (project.ImageChoice, er
 
 	choice := project.ImageChoice{Runtime: project.RuntimeApp, ImageType: "custom"}
 	defaultPort := ""
-	switch utils.SelectOption("Which image should it run?", options) {
+	selected := map[string]string{"dockerfile": useDockerfile, "pull": pullImage, "prebuilt": usePHP}[flags.image]
+	if selected == "" {
+		var err error
+		if selected, err = utils.Choose("Which image should it run?", options, appImageFlagHint); err != nil {
+			return choice, err
+		}
+	}
+	switch selected {
 	case useDockerfile:
 		dockerfile := filepath.Join(proj.Path, "Dockerfile")
+		if !project.HasDockerfile(proj.Path) {
+			return choice, fmt.Errorf("--image dockerfile: no Dockerfile found in %s", proj.Path)
+		}
 		choice.ImageSource = "build"
 		choice.DockerfilePath = "Dockerfile"
 		choice.BuildContext = "."
-		choice.BuildArgs = promptForBuildArgs(dockerfile)
+		buildArgs, err := promptForBuildArgs(dockerfile, flags.buildArgs)
+		if err != nil {
+			return choice, err
+		}
+		choice.BuildArgs = buildArgs
 		defaultPort = project.DockerfileExposedPort(dockerfile)
 	case pullImage:
 		choice.ImageSource = "pull"
-		choice.ImageURL = utils.GetInput("Image to pull (e.g. myuser/myimage:tag): ")
+		choice.ImageURL = flags.imageURL
+		if choice.ImageURL == "" {
+			url, err := utils.Ask("Image to pull (e.g. myuser/myimage:tag): ", pullURLFlagHint)
+			if err != nil {
+				return choice, err
+			}
+			choice.ImageURL = url
+		}
 		if choice.ImageURL == "" {
 			return choice, fmt.Errorf("no image specified")
 		}
@@ -1099,16 +1208,25 @@ func (h *Handler) chooseAppImage(proj *project.Project) (project.ImageChoice, er
 		return project.ImageChoice{Runtime: project.RuntimePHP}, nil
 	}
 
-	choice.Port = promptForPort(defaultPort)
-	choice.Mount = promptForMount(choice.ImageSource == "pull")
+	var err error
+	if choice.Port, err = choosePort(flags.port, defaultPort); err != nil {
+		return choice, err
+	}
+	if choice.Mount, err = chooseMount(flags.mount, choice.ImageSource == "pull"); err != nil {
+		return choice, err
+	}
 	return choice, nil
 }
 
-// promptForMount asks how an app's code (or a Laravel for Rust app's, on
-// its own image) reaches its container. A Dockerfile is usually the app's
-// build, so running what it built comes first; a pulled image is more often a stock runtime (node, golang) that
-// needs the code mounted.
-func promptForMount(pulled bool) string {
+// chooseMount returns how an app's code (or a Laravel for Rust app's, on
+// its own image) reaches its container: the --mount value when given, else
+// the answer to a question. A Dockerfile is usually the app's build, so
+// running what it built comes first; a pulled image is more often a stock
+// runtime (node, golang) that needs the code mounted.
+func chooseMount(given string, pulled bool) (string, error) {
+	if given != "" {
+		return given, nil
+	}
 	const (
 		asBuilt = "Run what the image built (run 'ingot rebuild' after changes)"
 		mounted = "Mount this folder at the image's working directory (for a dev server that reloads on changes)"
@@ -1117,26 +1235,37 @@ func promptForMount(pulled bool) string {
 	if pulled {
 		options = []string{mounted, asBuilt}
 	}
-	if utils.SelectOption("How should the container get your code?", options) == mounted {
-		return project.MountWorkdir
+	choice, err := utils.Choose("How should the container get your code?", options, mountFlagHint)
+	if err != nil {
+		return "", err
 	}
-	return project.MountNone
+	if choice == mounted {
+		return project.MountWorkdir, nil
+	}
+	return project.MountNone, nil
 }
 
-// promptForPort asks which port the app listens on, offering the one its
-// image exposes, else 80, until it gets a valid one.
-func promptForPort(exposed string) string {
+// choosePort returns the port the app listens on: the --port value when
+// given, else the answer to a question offering the one its image exposes,
+// else 80, asked until it's valid.
+func choosePort(given, exposed string) (string, error) {
+	if given != "" {
+		return given, nil
+	}
 	def := exposed
 	if def == "" {
 		def = project.DefaultPort
 	}
 	for {
-		input := strings.TrimSpace(utils.GetInput(fmt.Sprintf("Port the app listens on inside its container (default: %s): ", def)))
+		input, err := utils.Ask(fmt.Sprintf("Port the app listens on inside its container (default: %s): ", def), portFlagHint)
+		if err != nil {
+			return "", err
+		}
 		if input == "" {
-			return def
+			return def, nil
 		}
 		if project.ValidatePort(input) {
-			return input
+			return input, nil
 		}
 		fmt.Println(utils.Colorize("[ERROR]", utils.ColorRed) + " Enter a number from 1 to 65535")
 	}
@@ -1147,6 +1276,13 @@ func promptForPort(exposed string) string {
 // and recreate the project from scratch - the same switch handleStart offers
 // on first init, available again any time after.
 func (h *Handler) handleImage(args []string) error {
+	flags, args, err := takeSetupFlags(args)
+	if err != nil {
+		return err
+	}
+	if flags.name != "" || flags.image != "" || flags.serverRoot != "" {
+		return fmt.Errorf("ingot image takes the mode as an argument (ingot image prebuilt|dockerfile|pull <image>), and only --port, --mount and --build-arg")
+	}
 	proj, err := h.projects.GetCurrentProject()
 	if err != nil {
 		return err
@@ -1164,7 +1300,9 @@ func (h *Handler) handleImage(args []string) error {
 		if proj.IsApp() {
 			modes = []string{"dockerfile", "pull"} // an app has no prebuilt image
 		}
-		mode = utils.SelectOption("Switch to which image mode?", modes)
+		if mode, err = utils.Choose("Switch to which image mode?", modes, "a mode: ingot image prebuilt|dockerfile|pull <image>"); err != nil {
+			return err
+		}
 	}
 
 	var imageChoice project.ImageChoice
@@ -1190,14 +1328,18 @@ func (h *Handler) handleImage(args []string) error {
 		imageChoice.ImageSource = "build"
 		imageChoice.DockerfilePath = "Dockerfile"
 		imageChoice.BuildContext = "."
-		imageChoice.BuildArgs = promptForBuildArgs(filepath.Join(proj.Path, "Dockerfile"))
+		if imageChoice.BuildArgs, err = promptForBuildArgs(filepath.Join(proj.Path, "Dockerfile"), flags.buildArgs); err != nil {
+			return err
+		}
 
 	case "pull":
 		imageURL := ""
 		if len(args) > 1 {
 			imageURL = args[1]
 		} else {
-			imageURL = utils.GetInput("Image to pull (e.g. myuser/myimage:tag): ")
+			if imageURL, err = utils.Ask("Image to pull (e.g. myuser/myimage:tag): ", "the image: ingot image pull <image>"); err != nil {
+				return err
+			}
 		}
 		if imageURL == "" {
 			return fmt.Errorf("no image specified")
@@ -1222,12 +1364,16 @@ func (h *Handler) handleImage(args []string) error {
 		if exposed == "" {
 			exposed = proj.AppPort()
 		}
-		imageChoice.Port = promptForPort(exposed)
+		if imageChoice.Port, err = choosePort(flags.port, exposed); err != nil {
+			return err
+		}
 	}
 	if project.ChoosesMount(proj.Runtime, imageChoice.ImageType) {
 		// The new image may need the code mounted where the old one
 		// didn't, or the other way round.
-		imageChoice.Mount = promptForMount(imageChoice.ImageSource == "pull")
+		if imageChoice.Mount, err = chooseMount(flags.mount, imageChoice.ImageSource == "pull"); err != nil {
+			return err
+		}
 	}
 
 	fmt.Printf(utils.Colorize("[RESTARTING]", utils.ColorCyan)+" Switching '%s' to %s...\n", proj.Name, mode)
@@ -1353,7 +1499,9 @@ func (h *Handler) handleRemove() error {
 		return fmt.Errorf("no project to remove")
 	}
 
-	if !utils.PromptYesNo(fmt.Sprintf("Remove project '%s'?", project.Name)) {
+	if ok, err := utils.Confirm(fmt.Sprintf("Remove project '%s'?", project.Name)); err != nil {
+		return err
+	} else if !ok {
 		fmt.Println("Remove cancelled")
 		return nil
 	}
@@ -1403,7 +1551,7 @@ func (h *Handler) handleList() error {
 	// them.
 	waking := false
 	var stopped map[string]bool
-	if h.docker.IsContainerRunning(services.IdleContainer) {
+	if h.docker.IsContainerRunning(services.IdleContainer()) {
 		for _, proj := range projects {
 			if proj.Status == "stopped" {
 				if s, err := h.ssl.StoppedProjects(); err == nil {
@@ -1486,7 +1634,9 @@ func (h *Handler) handlePHPVersion(args []string) error {
 	if len(args) > 0 && project.ValidatePHPVersion(args[0]) {
 		newVersion = args[0]
 	} else {
-		newVersion = utils.SelectOption("Select new PHP version", project.GetAvailablePHPVersions())
+		if newVersion, err = utils.Choose("Select new PHP version", project.GetAvailablePHPVersions(), "a version: ingot php 8.4"); err != nil {
+			return err
+		}
 	}
 
 	if newVersion == proj.PHPVersion {
@@ -1534,7 +1684,10 @@ func (h *Handler) handleServerRoot(args []string) error {
 	if len(args) > 0 && args[0] != "" {
 		newServerRoot = args[0]
 	} else {
-		input := utils.GetInput("Enter new server root path: ")
+		input, err := utils.Ask("Enter new server root path: ", "a path: ingot server-root public")
+		if err != nil {
+			return err
+		}
 		if input == "" {
 			fmt.Println(utils.Colorize("[ERROR]", utils.ColorRed) + " Server root cannot be empty")
 			return nil
@@ -1830,9 +1983,11 @@ func (h *Handler) handleLogs(args []string) error {
 			return fmt.Errorf("project not initialized")
 		}
 		container = project.Container
-	} else if !strings.HasPrefix(container, "ingot_") {
-		// Show specific container logs
-		container = "ingot_" + container
+	} else if !config.Owns(container) {
+		// Show specific container logs. "proxy" and "ingot_proxy" both
+		// mean this namespace's proxy; a name outside the namespace is
+		// never read.
+		container = config.Name(strings.TrimPrefix(container, "ingot_"))
 	}
 
 	return h.docker.StreamOutput(
@@ -1852,7 +2007,7 @@ func (h *Handler) handleNetworkHelp() error {
 	fmt.Printf("Host IP: %s\n\n", hostIP)
 	fmt.Println("NETWORK ACCESS OPTIONS:")
 	fmt.Println("\n1. Router DNS Configuration (Recommended):")
-	fmt.Printf("   Configure your router to forward *.test domains to %s:5354\n", hostIP)
+	fmt.Printf("   Configure your router to forward *.test domains to %s:%s\n", hostIP, h.config.Ports().DNS)
 	fmt.Println("\n2. Device DNS Configuration:")
 	fmt.Printf("   Set your device's DNS server to %s\n", hostIP)
 	fmt.Println("\n3. Direct IP Access:")
@@ -1897,7 +2052,11 @@ func (h *Handler) handleDatabaseAdd(args []string) error {
 			return fmt.Errorf("unknown database type %q: use mysql or postgresql", args[0])
 		}
 	} else {
-		dbType = services.ParseDatabaseType(utils.SelectOption("Select database type", []string{"MySQL", "PostgreSQL"}))
+		choice, err := utils.Choose("Select database type", []string{"MySQL", "PostgreSQL"}, "the type and version: ingot database add mysql 8.0")
+		if err != nil {
+			return err
+		}
+		dbType = services.ParseDatabaseType(choice)
 	}
 	selected := services.DatabaseDisplayName(dbType)
 	// The database type is also its name (ingot_mysql, ingot_postgresql).
@@ -1911,7 +2070,10 @@ func (h *Handler) handleDatabaseAdd(args []string) error {
 			return fmt.Errorf("%s %s isn't offered. Choose one of: %s", selected, version, strings.Join(versions, ", "))
 		}
 	} else {
-		version = utils.SelectOption(fmt.Sprintf("Select %s version", selected), versions)
+		var err error
+		if version, err = utils.Choose(fmt.Sprintf("Select %s version", selected), versions, fmt.Sprintf("the version: ingot database add %s <version>", dbType)); err != nil {
+			return err
+		}
 	}
 
 	fmt.Printf(utils.Colorize("[STARTING]", utils.ColorCyan)+" Adding %s '%s' (version %s)...\n", selected, name, version)
@@ -1930,8 +2092,12 @@ func (h *Handler) handleDatabaseAdd(args []string) error {
 	return nil
 }
 
-// handleDatabaseRemove removes a database service
-func (h *Handler) handleDatabaseRemove() error {
+// handleDatabaseRemove removes a database service: the one named in args
+// (mysql or postgresql), or the one chosen from a list.
+func (h *Handler) handleDatabaseRemove(args []string) error {
+	if len(args) > 1 {
+		return fmt.Errorf("too many arguments. Usage: ingot database remove [mysql|postgresql]")
+	}
 	databases, err := h.services.GetDatabases()
 	if err != nil {
 		return fmt.Errorf("failed to get databases: %w", err)
@@ -1957,12 +2123,32 @@ func (h *Handler) handleDatabaseRemove() error {
 		dbOptions[i] = fmt.Sprintf("%s (%s - %s)", db.Name, dbType, status)
 	}
 
-	selected := utils.SelectOption("Select database to remove", dbOptions)
+	var selectedName string
+	if len(args) == 1 {
+		selectedName = services.ParseDatabaseType(args[0])
+		found := false
+		for _, db := range databases {
+			found = found || db.Name == selectedName
+		}
+		if !found {
+			names := make([]string, len(databases))
+			for i, db := range databases {
+				names[i] = db.Name
+			}
+			return fmt.Errorf("no database %q. Configured: %s", args[0], strings.Join(names, ", "))
+		}
+	} else {
+		selected, err := utils.Choose("Select database to remove", dbOptions, "the database: ingot database remove <mysql|postgresql>")
+		if err != nil {
+			return err
+		}
+		// Extract the name from the selection
+		selectedName = strings.Split(selected, " (")[0]
+	}
 
-	// Extract the name from the selection
-	selectedName := strings.Split(selected, " (")[0]
-
-	if !utils.PromptYesNo(fmt.Sprintf("Remove database '%s'? Its data is kept.", selectedName)) {
+	if ok, err := utils.Confirm(fmt.Sprintf("Remove database '%s'? Its data is kept.", selectedName)); err != nil {
+		return err
+	} else if !ok {
 		fmt.Println("Remove cancelled")
 		return nil
 	}
@@ -2089,7 +2275,7 @@ func (h *Handler) showStatus() error {
 	if hostIP, err := services.GetHostIP(); err == nil {
 		fmt.Printf("\n" + utils.Colorize("[NETWORK]", utils.ColorCyan) + " Network:\n")
 		fmt.Printf("  Host IP: %s\n", hostIP)
-		fmt.Printf("  DNS Port: 5354\n")
+		fmt.Printf("  DNS Port: %s\n", h.config.Ports().DNS)
 	}
 
 	fmt.Println()
@@ -2166,16 +2352,21 @@ COMMANDS:
                         version is a PHP version (PHP projects only); with
                         none, an existing project keeps its own.
                         --name <name> names a new project (<name>.test)
-                        instead of after its folder
+                        instead of after its folder. The first start's
+                        questions have flags too: --image prebuilt|
+                        dockerfile|pull:<image>, --mount none|workdir|
+                        <path>, --port <port>, --server-root <path>,
+                        --build-arg NAME=VALUE (repeat it)
     stop               Stop the current project until the next start
     restart            Restart the current project
     rebuild            Force-recreate the container from a fresh image
                         (e.g. after editing a custom Dockerfile)
-    remove             Remove the current project
+    remove [--yes]     Remove the current project
     status             Show project status
     list               List all projects
-    image [mode]       Switch image mode: dockerfile, pull, or prebuilt
-                        (PHP and Laravel for Rust only)
+    image [mode]       Switch image mode: dockerfile, pull <image>, or
+                        prebuilt (PHP and Laravel for Rust only); takes
+                        --port, --mount and --build-arg like start
     link <port>        Serve an app running on this computer at this
                         folder's .test address
     unlink             Stop serving the linked app
@@ -2217,7 +2408,7 @@ COMMANDS:
 
   Database:
     database add       Add a database service (type and version optional)
-    database remove    Remove a database service
+    database remove [type]  Remove a database service (mysql or postgresql)
     database list      List database services
 
   SSL Certificates:
@@ -2250,6 +2441,13 @@ OUTPUT:
                         idle, env list, doctor and version. Other messages go
                         to stderr. Example: ingot status --json
   Colour is off when the output isn't a terminal or NO_COLOR is set.
+
+NO QUESTIONS (scripts and agents):
+  Every question has a flag or argument. Without a terminal on stdin, a
+  question that has no answer fails with an error naming the flag, rather
+  than guessing. --yes (or INGOT_ASSUME_YES=1) answers yes/no confirmations.
+  Example: ingot start 8.4 --server-root /app/public
+           ingot remove --yes
 
 QUICK START:
   1. Go to your project folder

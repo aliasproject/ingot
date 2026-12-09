@@ -3,6 +3,7 @@ package ssl
 import (
 	"fmt"
 
+	"github.com/aliasproject/ingot/internal/config"
 	"github.com/aliasproject/ingot/internal/utils"
 )
 
@@ -46,7 +47,7 @@ fi`
 
 func (m *Manager) runCertScript(domain, script string) error {
 	return m.docker.Run("run", "--rm",
-		"-v", "ingot_certs:/certificates",
+		"-v", config.CertsVolume()+":/certificates",
 		"-e", "CERTS=/certificates",
 		"-e", "DOMAIN="+domain,
 		"alpine:latest",
