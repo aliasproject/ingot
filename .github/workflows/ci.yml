@@ -1,13 +1,16 @@
 # gofmt, go vet, go build and go test on every pull request and every push
-# to main. On GitHub's hosted runners for now: the repo is public, and the
-# org's self-hosted home runners take private repos only.
+# to main. On GitHub's hosted runners: the repo is public, and the org's
+# self-hosted home runners take private repos only (Mike, 2026-12-08).
 #
 # No test may run Docker. Ingot's container and network names
 # (ingot_internal, ingot_proxy, ingot_state) are fixed, so a test that ran
 # Docker on a machine with a real Ingot setup would touch it. So the test
-# step puts a docker stub first on PATH that fails any test calling it,
-# points DOCKER_HOST at a socket that doesn't exist, and gives the tests an
-# empty HOME.
+# step puts a docker stub first on PATH that fails every docker command (a
+# test that checks the error fails), points DOCKER_HOST at a socket that
+# doesn't exist, and gives the tests an empty HOME. The stub can't cover the
+# idle package's SocketEngine, which dials the socket path it's given: its
+# tests must give it a temporary socket or a TCP listener, never
+# /var/run/docker.sock.
 name: ci
 
 on:
@@ -37,10 +40,12 @@ jobs:
         with:
           persist-credentials: false
 
-      # Caches the module and build caches, keyed on go.sum.
+      # Caches the module and build caches. Ingot has no dependencies, so
+      # no go.sum: the key comes from go.mod.
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          cache-dependency-path: go.mod
 
       - name: gofmt
         run: |
