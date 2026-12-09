@@ -1,0 +1,77 @@
+# gofmt, go vet, go build and go test on every pull request and every push
+# to main. On GitHub's hosted runners: the repo is public, and the org's
+# self-hosted home runners take private repos only (Mike, 2026-12-08).
+#
+# No test may run Docker. Ingot's container and network names
+# (ingot_internal, ingot_proxy, ingot_state) are fixed, so a test that ran
+# Docker on a machine with a real Ingot setup would touch it. So the test
+# step puts a docker stub first on PATH that fails every docker command (a
+# test that checks the error fails), points DOCKER_HOST at a socket that
+# doesn't exist, and gives the tests an empty HOME. The stub can't cover the
+# idle package's SocketEngine, which dials the socket path it's given: its
+# tests must give it a temporary socket or a TCP listener, never
+# /var/run/docker.sock.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# A PR's runs share a group, so a new push cancels the one it supersedes.
+# Each push to main has a group of its own, so every commit gets a result.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# The job runs pull request code: its token reads only.
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: gofmt, vet, build, test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      # Fork code runs after this, so the token isn't left in git's config.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # Caches the module and build caches. Ingot has no dependencies, so
+      # no go.sum: the key comes from go.mod.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.mod
+
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "These files need gofmt -w:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go build
+        run: go build ./...
+
+      - name: go test
+        run: |
+          stub="$RUNNER_TEMP/no-docker"
+          mkdir -p "$stub"
+          printf '%s\n' '#!/bin/sh' \
+            'echo "ingot CI: a test ran docker $*; tests must not use the real Docker engine" >&2' \
+            'exit 97' > "$stub/docker"
+          chmod +x "$stub/docker"
+          # The Go caches stay where setup-go restored them.
+          export GOCACHE="$(go env GOCACHE)" GOMODCACHE="$(go env GOMODCACHE)"
+          home=$(mktemp -d -p "$RUNNER_TEMP")
+          # RUNNER_TEMP is emptied after every job, so neither needs removing.
+          HOME="$home" PATH="$stub:$PATH" DOCKER_HOST=unix:///nonexistent/docker.sock go test ./...
