@@ -64,6 +64,15 @@ func main() {
 	// runs the installer, whose banners would go to stdout.
 	noDocker, _ := commands.NoDockerCommand(os.Args[1:])
 	if !cfg.IsInstalled() && noDocker == "" && commands.WantsJSON(os.Args[1:]) {
+		// status reports "installed": false itself; anything else fails
+		// without touching stdout.
+		if len(os.Args) > 1 && (os.Args[1] == "status" || os.Args[1] == "--json" && len(os.Args) > 2 && os.Args[2] == "status") {
+			if err := handler.Execute(os.Args); err != nil {
+				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+				os.Exit(1)
+			}
+			return
+		}
 		fmt.Fprintln(os.Stderr, "Error: Ingot isn't set up yet. Run 'ingot install' first")
 		os.Exit(1)
 	}

@@ -210,6 +210,15 @@ func TestNoDockerCommand(t *testing.T) {
 	}
 }
 
+func TestParseLogsArgsEmptyTail(t *testing.T) {
+	// An unset $N: `ingot logs --tail "$N"` must fail, not dump everything.
+	for _, args := range [][]string{{"--tail", ""}, {"-n", ""}, {"--tail="}, {"--tail", "12345678901234567890"}} {
+		if _, err := parseLogsArgs(args); err == nil {
+			t.Errorf("parseLogsArgs(%q) accepted", args)
+		}
+	}
+}
+
 func TestParseLogsArgs(t *testing.T) {
 	for _, tc := range []struct {
 		args string

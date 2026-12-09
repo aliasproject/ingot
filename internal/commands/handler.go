@@ -1413,14 +1413,14 @@ func (h *Handler) handleList() error {
 			}
 		}
 	}
-	asleep := func(proj *project.Project) bool {
+	isAsleep := func(proj *project.Project) bool {
 		return proj.Status == "stopped" && waking && !stopped[proj.Name]
 	}
 
 	if h.json {
 		out := listJSON{Projects: []projectJSON{}, Links: []linkJSON{}}
 		for _, proj := range projects {
-			out.Projects = append(out.Projects, toProjectJSON(proj, asleep(proj)))
+			out.Projects = append(out.Projects, toProjectJSON(proj, isAsleep(proj)))
 		}
 		for _, l := range links {
 			out.Links = append(out.Links, toLinkJSON(l, listening(l.Port)))
@@ -1435,7 +1435,7 @@ func (h *Handler) handleList() error {
 
 	fmt.Printf("Found %d project(s):\n\n", len(projects)+len(links))
 	for _, proj := range projects {
-		asleep := asleep(proj)
+		asleep := isAsleep(proj)
 		fmt.Printf("  %s (%s)\n", proj.Name, h.formatProjectStatus(proj.Status, asleep))
 		fmt.Printf("    Runtime: %s\n", proj.RuntimeName())
 		fmt.Printf("    Path: %s\n", proj.Path)
@@ -1765,6 +1765,7 @@ type logsOptions struct {
 // or script passes --no-follow to get the lines so far and an exit.
 func parseLogsArgs(args []string) (logsOptions, error) {
 	opts := logsOptions{follow: true}
+	tailGiven := false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
@@ -1777,12 +1778,9 @@ func parseLogsArgs(args []string) (logsOptions, error) {
 				return opts, fmt.Errorf("%s needs a number of lines", a)
 			}
 			i++
-			opts.tail = args[i]
+			opts.tail, tailGiven = args[i], true
 		case strings.HasPrefix(a, "--tail="):
-			opts.tail = strings.TrimPrefix(a, "--tail=")
-			if opts.tail == "" {
-				return opts, fmt.Errorf("--tail= needs a number of lines")
-			}
+			opts.tail, tailGiven = strings.TrimPrefix(a, "--tail="), true
 		case strings.HasPrefix(a, "-"):
 			return opts, fmt.Errorf("unknown logs option %s. Use: ingot logs [container] [--no-follow] [--tail N]", a)
 		case opts.container == "":
@@ -1791,9 +1789,10 @@ func parseLogsArgs(args []string) (logsOptions, error) {
 			return opts, fmt.Errorf("logs takes one container, got %s and %s", opts.container, a)
 		}
 	}
-	if opts.tail != "" {
-		// Digits only: Atoi would also take "+5", which goes to docker as is.
-		if strings.Trim(opts.tail, "0123456789") != "" {
+	if tailGiven {
+		// Digits only (Atoi would also take "+5", which goes to docker as
+		// is), and some: an empty value (an unset $N) isn't "everything".
+		if opts.tail == "" || len(opts.tail) > 9 || strings.Trim(opts.tail, "0123456789") != "" {
 			return opts, fmt.Errorf("--tail needs a number of lines, got %q", opts.tail)
 		}
 	}
