@@ -124,7 +124,9 @@ func listAsides(c *docker.Client, container string) []string {
 // was, with its labels (the only record of the project's settings). With
 // running false, the new container is left stopped.
 func (m *Manager) replace(project *Project, running bool) error {
-	m.prepareBuild(project)
+	if err := m.prepareBuild(project); err != nil {
+		return err
+	}
 	image, err := m.resolveImage(project)
 	if err != nil {
 		return err

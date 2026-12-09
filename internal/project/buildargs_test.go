@@ -63,7 +63,10 @@ func TestLegacySecretBuildArgLabels(t *testing.T) {
 
 func TestResolveBuildArgsReadsSecretsFromEnv(t *testing.T) {
 	t.Setenv("INGOT_BUILD_ARG_GITHUB_TOKEN", "from_env")
-	resolved := resolveBuildArgs(map[string]string{"GITHUB_TOKEN": "", "APP_UID": "1000"})
+	resolved, err := resolveBuildArgs(map[string]string{"GITHUB_TOKEN": "", "APP_UID": "1000"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if resolved["GITHUB_TOKEN"] != "from_env" {
 		t.Errorf("GITHUB_TOKEN = %q, want from_env", resolved["GITHUB_TOKEN"])
 	}

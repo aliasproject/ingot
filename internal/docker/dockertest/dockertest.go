@@ -19,7 +19,10 @@ import (
 //   - volume ls: the lines of $DIR/volumes; volume inspect finds those;
 //   - network inspect: not found;
 //   - image inspect with a Labels format: $DIR/image-label;
-//   - inspect: a container in $DIR/ps, running when also in $DIR/running,
+//   - any command listed in $DIR/fail: an error;
+//   - run ... cat /state/<file> (docker.Client.ReadFileFromVolume): no such
+//     file, as from an empty volume;
+//   - inspect: $DIR/inspect-<name>.json when there is one, else a container in $DIR/ps, running when also in $DIR/running,
 //     else "No such object", as for a missing container;
 //   - anything else: success with no output.
 const script = `#!/bin/sh
@@ -29,6 +32,7 @@ for a in "$@"; do
   if [ $first = 1 ]; then printf '%s' "$a" >> "$dir/calls"; first=0; else printf '\t%s' "$a" >> "$dir/calls"; fi
 done
 printf '\n' >> "$dir/calls"
+if grep -qx "$1" "$dir/fail" 2>/dev/null; then echo "fake docker: $1 set to fail" >&2; exit 1; fi
 case "$1" in
   version) echo '{}' ;;
   ps) cat "$dir/ps" 2>/dev/null ;;
@@ -43,7 +47,11 @@ case "$1" in
       *Labels*) cat "$dir/image-label" 2>/dev/null ;;
       *) echo sha256:fake ;;
     esac ;;
+  run)
+    # Volumes start empty: reading a file from one finds nothing.
+    case "$*" in *" cat /state/"*) echo "cat: can't open: No such file or directory" >&2; exit 1 ;; esac ;;
   inspect)
+    if [ -f "$dir/inspect-$2.json" ]; then cat "$dir/inspect-$2.json"; exit 0; fi
     if grep -qx "$2" "$dir/running" 2>/dev/null; then state=running
     elif grep -qx "$2" "$dir/ps" 2>/dev/null; then state=exited
     else echo "Error: No such object: $2" >&2; exit 1; fi
@@ -86,6 +94,14 @@ func (f *Fake) SetContainers(names ...string) { f.write("ps", names) }
 
 // SetRunning sets which of the listed containers are running.
 func (f *Fake) SetRunning(names ...string) { f.write("running", names) }
+
+// SetInspect sets what `docker inspect <name>` prints, for a container
+// that needs labels, an image or ports.
+func (f *Fake) SetInspect(name, json string) { f.write("inspect-"+name+".json", []string{json}) }
+
+// FailCommands makes these docker commands (the first argument, such as
+// "compose") fail.
+func (f *Fake) FailCommands(commands ...string) { f.write("fail", commands) }
 
 // SetVolumes sets the names `docker volume ls` lists.
 func (f *Fake) SetVolumes(names ...string) { f.write("volumes", names) }
