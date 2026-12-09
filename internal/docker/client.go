@@ -111,6 +111,7 @@ func (c *Client) runWithEnv(env []string, args ...string) error {
 	if err := c.CheckAvailability(); err != nil {
 		return err
 	}
+	c.labelRunMounts(args)
 
 	cmd := exec.Command(c.dockerPath, args...)
 	if len(env) > 0 {
@@ -172,6 +173,7 @@ func (c *Client) RunWithOutput(args ...string) (string, error) {
 	if err := c.CheckAvailability(); err != nil {
 		return "", err
 	}
+	c.labelRunMounts(args)
 
 	cmd := exec.Command(c.dockerPath, args...)
 	output, err := cmd.CombinedOutput()
@@ -642,6 +644,34 @@ func (c *Client) ListVolumes(filter string) ([]string, error) {
 	return ownedNames(output), nil
 }
 
+// labelVolumes creates, with the namespace label, each named volume in
+// mounts ("name:/path[:ro]") that this namespace owns and that doesn't exist
+// yet. Docker would otherwise create it on first mount with no labels. A
+// no-op without a namespace, so un-namespaced runs make no extra calls.
+func (c *Client) labelVolumes(mounts ...string) {
+	if ingotconfig.Namespace() == "" {
+		return
+	}
+	for _, mount := range mounts {
+		name, _, _ := strings.Cut(mount, ":")
+		if ingotconfig.Owns(name) {
+			c.CreateVolume(name)
+		}
+	}
+}
+
+// labelRunMounts runs labelVolumes on the -v mounts of a `docker run`.
+func (c *Client) labelRunMounts(args []string) {
+	if len(args) == 0 || args[0] != "run" || ingotconfig.Namespace() == "" {
+		return
+	}
+	for i := 1; i+1 < len(args); i++ {
+		if args[i] == "-v" {
+			c.labelVolumes(args[i+1])
+		}
+	}
+}
+
 // ownedNames splits `docker ... --format {{.Name}}` output into names and
 // keeps the ones this Ingot's namespace owns.
 func ownedNames(output string) []string {
@@ -687,7 +717,7 @@ func (c *Client) RunContainer(config *ContainerConfig) error {
 		args = append(args, "--user", config.User)
 	}
 
-	// Add volumes
+	// Add volumes (Run creates a namespace's missing ones with the label)
 	for _, volume := range config.Volumes {
 		args = append(args, "-v", volume)
 	}
@@ -893,6 +923,7 @@ func (c *Client) CopyToContainer(container, destination string, data []byte) err
 // throwaway container. The volume is created automatically by the mount if it
 // doesn't already exist, and so are any parent directories in filePath.
 func (c *Client) WriteFileToVolume(volumeName, filePath string, data []byte) error {
+	c.labelVolumes(volumeName) // it runs docker directly, not through Run
 	target := "/state/" + filePath
 	cmd := exec.Command(c.dockerPath, "run", "--rm", "-i",
 		"-v", volumeName+":/state",

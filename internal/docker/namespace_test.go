@@ -83,3 +83,25 @@ func TestUnnamespacedResourcesHaveNoNamespaceLabel(t *testing.T) {
 		}
 	}
 }
+
+// A volume Docker would create on first mount is created first, with the
+// label, when namespaced.
+func TestMountedVolumesAreCreatedWithTheLabel(t *testing.T) {
+	t.Setenv(config.NamespaceEnv, "e2e")
+	client, fake := dockertest.New(t)
+	client.WriteFileToVolume(config.VhostsVolume(), "Caddyfile", []byte("x"))
+	client.RunContainer(&docker.ContainerConfig{Name: config.Name("link_app"), Image: "x", Volumes: []string{config.VhostsVolume() + ":/vhosts", "/var/run/docker.sock:/var/run/docker.sock"}})
+
+	created := 0
+	for _, call := range fake.Calls() {
+		if call[0] == "volume" && call[1] == "create" {
+			created++
+			if joined := strings.Join(call, " "); !strings.Contains(joined, "--label ingot.namespace=e2e ingot-e2e_vhosts") {
+				t.Errorf("volume created without the label: %v", call)
+			}
+		}
+	}
+	if created != 2 {
+		t.Errorf("created the vhosts volume %d times, want once per mount (the fake never keeps it); calls: %v", created, fake.Calls())
+	}
+}
