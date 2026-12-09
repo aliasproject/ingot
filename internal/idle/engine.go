@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"strconv"
 	"time"
+
+	"github.com/aliasproject/ingot/internal/config"
 )
 
 // ProjectLabel marks a container as an ingot project; IdleLabel holds its
@@ -28,20 +30,23 @@ const (
 // ContainerPrefix starts every project container's name:
 // ingot_project_<project>. Containers made by older versions are named
 // ingot_php_<project> (LegacyContainerPrefix) until `ingot global refresh`
-// renames them, so lookups by name try both (ContainerNames).
-const (
-	ContainerPrefix       = "ingot_project_"
-	LegacyContainerPrefix = "ingot_php_"
-)
+// renames them, so lookups by name try both (ContainerNames). With
+// INGOT_NAMESPACE set, both start with the namespace's prefix instead
+// (config.Prefix).
+func ContainerPrefix() string { return config.Name("project_") }
+
+// LegacyContainerPrefix starts the names older versions gave project
+// containers.
+func LegacyContainerPrefix() string { return config.Name("php_") }
 
 // ContainerName is the name of a project's container.
 func ContainerName(project string) string {
-	return ContainerPrefix + project
+	return ContainerPrefix() + project
 }
 
 // LegacyContainerName is the name older versions gave a project's container.
 func LegacyContainerName(project string) string {
-	return LegacyContainerPrefix + project
+	return LegacyContainerPrefix() + project
 }
 
 // ContainerNames are the names a project's container may have, in the
@@ -126,9 +131,21 @@ func (e *SocketEngine) do(ctx context.Context, method, path string, out any) (in
 	return resp.StatusCode, nil
 }
 
-// ListProjects returns every ingot project container, running or not.
+// ListProjects returns every ingot project container in this namespace
+// (INGOT_NAMESPACE), running or not. The waker stops what this returns, so
+// a namespaced waker must never see the real setup's projects, nor the real
+// one a test run's: the label filter asks Docker for the namespace's, and
+// the name check (config.Owns) keeps only its own either way.
 func (e *SocketEngine) ListProjects(ctx context.Context) ([]Container, error) {
-	filters := url.QueryEscape(fmt.Sprintf(`{"label":[%q]}`, ProjectLabel))
+	labels := []string{ProjectLabel}
+	if ns := config.Namespace(); ns != "" {
+		labels = append(labels, config.NamespaceLabel+"="+ns)
+	}
+	encoded, err := json.Marshal(map[string][]string{"label": labels})
+	if err != nil {
+		return nil, err
+	}
+	filters := url.QueryEscape(string(encoded))
 	var list []struct {
 		ID     string `json:"Id"`
 		Names  []string
@@ -144,6 +161,9 @@ func (e *SocketEngine) ListProjects(ctx context.Context) ([]Container, error) {
 		name := ""
 		if len(c.Names) > 0 {
 			name = trimSlash(c.Names[0])
+		}
+		if !config.Owns(name) {
+			continue
 		}
 		out = append(out, Container{
 			ID:      c.ID,

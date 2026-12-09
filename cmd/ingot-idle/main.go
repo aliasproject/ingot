@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/aliasproject/ingot/internal/config"
 	"github.com/aliasproject/ingot/internal/idle"
 )
 
@@ -28,6 +29,15 @@ func main() {
 			os.Exit(1)
 		}
 		return
+	}
+
+	// The namespace decides which projects this waker may stop
+	// (idle.SocketEngine.ListProjects); a bad one mustn't widen that.
+	if err := config.ValidateNamespace(); err != nil {
+		logger.Fatal(err)
+	}
+	if ns := config.Namespace(); ns != "" {
+		logger.Printf("namespace %s: only containers named %s* are stopped or woken", ns, config.Prefix())
 	}
 
 	timeout := duration(logger, "INGOT_IDLE_TIMEOUT", idle.DefaultTimeout)

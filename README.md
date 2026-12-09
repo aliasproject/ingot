@@ -408,14 +408,53 @@ GITHUB_TOKEN                 Optional; only `ingot update` uses it (falls back t
                              rate limit
 INGOT_DEFAULT_PHP_VERSION    Default PHP version for new PHP projects
 INGOT_HOST_IP                Override auto-detected host IP
-INGOT_DNS_PORT               DNS listener port (default: 53)
+INGOT_DNS_PORT               Host port ingot_dns listens on; dns-setup points
+                             the resolver at it (default: 5354)
+INGOT_HTTP_PORT              Host port for HTTP (default: 80)
+INGOT_HTTPS_PORT             Host port for HTTPS (default: 443)
+INGOT_MAIL_SMTP_PORT         Host port for Mailpit's SMTP (default: 1025)
+INGOT_MAIL_UI_PORT           Host port for Mailpit's web UI (default: 8025)
+INGOT_DATABASE_PORT          First host port a new database may take
+                             (default: 3306 for MySQL, 5432 for PostgreSQL)
 INGOT_ENABLE_SSL             Enable/disable SSL setup (default: true)
 INGOT_ENABLE_DNS             Enable/disable DNS setup (default: true)
 INGOT_AUTO_START_GLOBAL      Auto-start global services (default: true)
 INGOT_IDLE_TIMEOUT           Stop projects idle this long, e.g. 30m, 2h, or
                              off (default: 30m; applied by 'global restart',
                              kept when unset)
+INGOT_NAMESPACE              Run a separate Ingot beside the real one, for
+                             tests: see below
+INGOT_IDLE_IMAGE             Run the idle waker from this image instead of
+                             the release's
 ```
+
+### Running a second Ingot for tests (INGOT_NAMESPACE)
+
+`INGOT_NAMESPACE=e2e` gives everything Ingot makes its own names:
+`ingot-e2e_proxy`, `ingot-e2e_project_<name>`, the `ingot-e2e_vhosts`
+volume, the `ingot-e2e_internal` network and the `ingot-e2e` compose
+project. Every container, volume and network it creates carries the label
+`ingot.namespace=e2e`, and every command, the idle waker included, only
+lists, stops, renames or removes names in its own namespace. An Ingot with
+no namespace never touches a namespaced one's containers either.
+
+The namespace is 1-32 lowercase letters, digits and dashes. Set the host
+ports above too, so the second Ingot doesn't clash with the first:
+
+```bash
+export INGOT_NAMESPACE=e2e INGOT_HTTP_PORT=8080 INGOT_HTTPS_PORT=8443 \
+  INGOT_DNS_PORT=15354 INGOT_MAIL_SMTP_PORT=11025 INGOT_MAIL_UI_PORT=18025 \
+  INGOT_DATABASE_PORT=13306
+ingot global start
+```
+
+With a namespace set, commands that change this machine rather than Docker
+refuse to run: `install`, `uninstall`, `update`, `cert install`, `dns-setup`
+and `dns-cleanup`; the first-run installer is skipped too. The idle waker
+only starts from an image labelled `ingot.idle.namespaces=1` (built from
+`Dockerfile.idle` at this version or later): an older waker would stop idle
+projects in every namespace. Until a release publishes one, build it and
+point `INGOT_IDLE_IMAGE` at it.
 
 ## Supported versions
 

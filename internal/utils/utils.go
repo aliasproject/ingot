@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	ingotconfig "github.com/aliasproject/ingot/internal/config"
 )
 
 // PromptYesNo prompts the user for a yes/no answer
@@ -167,6 +169,9 @@ func FormatStatus(status string) string {
 
 // CleanupDNS removes DNS resolver configuration
 func CleanupDNS() error {
+	if err := ingotconfig.RefuseHostChange("dns-cleanup"); err != nil {
+		return err
+	}
 	switch runtime.GOOS {
 	case "darwin":
 		return cleanupDNSMacOS()
@@ -248,8 +253,18 @@ func TestDomainResolverStatus() (configured bool, detail string) {
 	}
 }
 
-// SetupTestDomainResolver sets up DNS resolver for .test domains
+// dnsPort is the host port ingot_dns publishes (INGOT_DNS_PORT, default
+// 5354), which the host resolver is pointed at.
+func dnsPort() string {
+	return ingotconfig.Get().Ports().DNS
+}
+
+// SetupTestDomainResolver sets up DNS resolver for .test domains. It changes
+// the host, so it refuses to run with INGOT_NAMESPACE set.
 func SetupTestDomainResolver() error {
+	if err := ingotconfig.RefuseHostChange("dns-setup"); err != nil {
+		return err
+	}
 	switch runtime.GOOS {
 	case "darwin":
 		return setupTestDomainResolverMacOS()
@@ -263,7 +278,7 @@ func SetupTestDomainResolver() error {
 // setupTestDomainResolverMacOS sets up DNS resolver for .test domains on macOS
 func setupTestDomainResolverMacOS() error {
 	resolverFile := "/etc/resolver/test"
-	content := "port 5354\nnameserver 127.0.0.1\n"
+	content := "port " + dnsPort() + "\nnameserver 127.0.0.1\n"
 
 	// Check if already configured correctly
 	if data, err := os.ReadFile(resolverFile); err == nil && string(data) == content {
@@ -303,7 +318,7 @@ func setupTestDomainResolverLinux() error {
 	PrintWarning("Could not automatically configure DNS for .test domains")
 	fmt.Println("\nTo manually configure DNS for .test domains, add this to your DNS configuration:")
 	fmt.Println("  Domain: .test")
-	fmt.Println("  DNS Server: 127.0.0.1:5354")
+	fmt.Println("  DNS Server: 127.0.0.1:" + dnsPort())
 	fmt.Println("\nAlternatively, you can add entries to /etc/hosts for each project:")
 	fmt.Println("  127.0.0.1  myproject.test")
 
@@ -318,14 +333,11 @@ func setupSystemdResolved() error {
 	}
 
 	// Create configuration for .test domain
-	config := `[Resolve]
-DNS=127.0.0.1:5354
-Domains=~test
-`
+	resolved := "[Resolve]\nDNS=127.0.0.1:" + dnsPort() + "\nDomains=~test\n"
 
 	// Write configuration file
 	cmd := exec.Command("sudo", "tee", "/etc/systemd/resolved.conf.d/ingot.conf")
-	cmd.Stdin = strings.NewReader(config)
+	cmd.Stdin = strings.NewReader(resolved)
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("failed to write resolved configuration: %w", err)
 	}
@@ -353,11 +365,11 @@ func setupDnsmasq() error {
 	}
 
 	// Create configuration for .test domain
-	config := "server=/test/127.0.0.1#5354\n"
+	dnsmasq := "server=/test/127.0.0.1#" + dnsPort() + "\n"
 
 	// Write configuration file
 	cmd := exec.Command("sudo", "tee", "/etc/dnsmasq.d/ingot.conf")
-	cmd.Stdin = strings.NewReader(config)
+	cmd.Stdin = strings.NewReader(dnsmasq)
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("failed to write dnsmasq configuration: %w", err)
 	}

@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/aliasproject/ingot/internal/config"
 	"github.com/aliasproject/ingot/internal/docker"
 )
 
@@ -94,7 +95,7 @@ var ErrLinkUnreadable = errors.New("link vhost can't be read")
 // vhost that can't be read back is an error, not "not linked": treating it
 // as absent would let `ingot start` add a second site for the same address.
 func (m *Manager) ReadLink(project string) (*Link, error) {
-	content, err := m.docker.ReadFileFromVolume("ingot_vhosts", project+LinkVhostSuffix)
+	content, err := m.docker.ReadFileFromVolume(config.VhostsVolume(), project+LinkVhostSuffix)
 	if err == docker.ErrFileNotFound {
 		return nil, nil
 	}
@@ -111,7 +112,7 @@ func (m *Manager) ReadLink(project string) (*Link, error) {
 // ListLinks returns every linked project, reading all of their headers with
 // one throwaway container. Link vhosts that can't be read are left out.
 func (m *Manager) ListLinks() ([]*Link, error) {
-	out, err := m.docker.RunWithOutput("run", "--rm", "-v", "ingot_vhosts:/vhosts:ro", "alpine:latest",
+	out, err := m.docker.RunWithOutput("run", "--rm", "-v", config.VhostsVolume()+":/vhosts:ro", "alpine:latest",
 		"sh", "-c", `cd /vhosts && for f in *`+LinkVhostSuffix+`; do [ -f "$f" ] && printf '%s\t%s\n' "$f" "$(head -n 1 "$f")"; done; true`)
 	if err != nil {
 		return nil, err
@@ -140,16 +141,16 @@ func parseLinkListing(out string) []*Link {
 // back, or the new one removed, so it can't keep Caddy from starting.
 func (m *Manager) WriteLinkVhost(l *Link) error {
 	file := l.Project + LinkVhostSuffix
-	previous, readErr := m.docker.ReadFileFromVolume("ingot_vhosts", file)
-	if err := m.docker.WriteFileToVolume("ingot_vhosts", file, []byte(linkVhost(l))); err != nil {
+	previous, readErr := m.docker.ReadFileFromVolume(config.VhostsVolume(), file)
+	if err := m.docker.WriteFileToVolume(config.VhostsVolume(), file, []byte(linkVhost(l))); err != nil {
 		return fmt.Errorf("failed to write the link vhost: %w", err)
 	}
-	if m.docker.IsContainerRunning("ingot_proxy") {
+	if m.docker.IsContainerRunning(config.ProxyContainer()) {
 		if err := m.reloadCaddy(); err != nil {
 			if readErr == nil {
-				m.docker.WriteFileToVolume("ingot_vhosts", file, []byte(previous))
+				m.docker.WriteFileToVolume(config.VhostsVolume(), file, []byte(previous))
 			} else {
-				m.docker.RemoveFileFromVolume("ingot_vhosts", file)
+				m.docker.RemoveFileFromVolume(config.VhostsVolume(), file)
 			}
 			m.reloadCaddy()
 			return fmt.Errorf("Caddy rejected the link: %w", err)
@@ -171,7 +172,7 @@ func (m *Manager) RepairLinkVhosts(links []*Link) (int, error) {
 				continue
 			}
 		}
-		if err := m.docker.WriteFileToVolume("ingot_vhosts", l.Project+LinkVhostSuffix, []byte(linkVhost(l))); err != nil {
+		if err := m.docker.WriteFileToVolume(config.VhostsVolume(), l.Project+LinkVhostSuffix, []byte(linkVhost(l))); err != nil {
 			errs = append(errs, fmt.Sprintf("%s: %v", l.Project, err))
 			continue
 		}
@@ -186,10 +187,10 @@ func (m *Manager) RepairLinkVhosts(links []*Link) (int, error) {
 // RemoveLinkVhost deletes the link's vhost and reloads Caddy if it's
 // running. A project that isn't linked is left alone.
 func (m *Manager) RemoveLinkVhost(project string) error {
-	if err := m.docker.RemoveFileFromVolume("ingot_vhosts", project+LinkVhostSuffix); err != nil {
+	if err := m.docker.RemoveFileFromVolume(config.VhostsVolume(), project+LinkVhostSuffix); err != nil {
 		return fmt.Errorf("failed to remove the link vhost: %w", err)
 	}
-	if m.docker.IsContainerRunning("ingot_proxy") {
+	if m.docker.IsContainerRunning(config.ProxyContainer()) {
 		return m.reloadCaddy()
 	}
 	return nil

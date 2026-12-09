@@ -12,8 +12,19 @@ import (
 )
 
 func main() {
+	// A bad INGOT_NAMESPACE or port setting would make names or ports that
+	// collide with the real setup's, so nothing runs with one.
+	if err := config.ValidateNamespace(); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+
 	// Initialize configuration
 	cfg := config.Get()
+	if err := cfg.ValidatePorts(); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
 
 	// Initialize Docker client
 	dockerClient, err := docker.NewClient()
@@ -55,8 +66,10 @@ func main() {
 		return
 	}
 
-	// Check for first-time installation
-	if !cfg.IsInstalled() {
+	// Check for first-time installation. Not in a namespace: the installer
+	// changes the host (binary, resolver, trust store), and a namespaced run
+	// is a test beside the real setup, which needs no install.
+	if !cfg.IsInstalled() && config.Namespace() == "" {
 		fmt.Println(utils.Colorize("[INGOT]", utils.ColorCyan) + " Welcome to Ingot! Installing for first-time use...")
 		installer := commands.NewInstaller(dockerClient, cfg, handler.GetServices(), handler.GetSSL())
 		if err := installer.Install(); err != nil {

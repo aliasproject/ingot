@@ -39,17 +39,11 @@ const (
 	// behaves the same on every machine; bump deliberately.
 	Image = "cloudflare/cloudflared:2026.9.3"
 
-	// NamedContainer is the single shared container used in named mode.
-	NamedContainer = "ingot_share"
-
 	// ModeQuick and ModeNamed identify how a share is tunnelled.
 	ModeQuick = "quick"
 	ModeNamed = "named"
 
-	vhostVolume     = "ingot_vhosts"
 	vhostSuffix     = ".share.caddyfile"
-	proxyContainer  = "ingot_proxy"
-	proxyOrigin     = "http://" + proxyContainer + ":80"
 	projectLabel    = "ingot.share.project"
 	modeLabel       = "ingot.share.mode"
 	tokenLabel      = "ingot.share.token_sha256"
@@ -108,14 +102,20 @@ func NewManager(dockerClient *docker.Client, cfg *config.Config, sslManager *ssl
 	return &Manager{docker: dockerClient, config: cfg, ssl: sslManager}
 }
 
+// NamedContainer is the single shared container used in named mode.
+func NamedContainer() string { return config.Name("share") }
+
+// proxyOrigin is where tunnels send requests: the proxy, by container name.
+func proxyOrigin() string { return "http://" + config.ProxyContainer() + ":80" }
+
 // QuickContainer is the tunnel container name for a quick-mode share.
 func QuickContainer(projectName string) string {
-	return "ingot_share_" + projectName
+	return config.Name("share_" + projectName)
 }
 
 // Get returns the project's active share, or nil if it isn't shared.
 func (m *Manager) Get(projectName string) (*Share, error) {
-	content, err := m.docker.ReadFileFromVolume(vhostVolume, projectName+vhostSuffix)
+	content, err := m.docker.ReadFileFromVolume(config.VhostsVolume(), projectName+vhostSuffix)
 	if err == docker.ErrFileNotFound {
 		return nil, nil
 	}
@@ -127,7 +127,7 @@ func (m *Manager) Get(projectName string) (*Share, error) {
 
 // List returns every active share across all projects, sorted by project.
 func (m *Manager) List() ([]*Share, error) {
-	files, err := m.docker.ListVolumeFiles(vhostVolume, "*"+vhostSuffix)
+	files, err := m.docker.ListVolumeFiles(config.VhostsVolume(), "*"+vhostSuffix)
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +152,7 @@ func (m *Manager) List() ([]*Share, error) {
 // still exists but nothing routes traffic to it.
 func (m *Manager) TunnelRunning(share *Share) bool {
 	if share.Mode == ModeNamed {
-		return m.docker.IsContainerRunning(NamedContainer)
+		return m.docker.IsContainerRunning(NamedContainer())
 	}
 	return m.docker.IsContainerRunning(QuickContainer(share.Project))
 }
@@ -174,7 +174,7 @@ func (m *Manager) Start(projectName string, auth *Credentials) (share *Share, st
 		}
 	}
 
-	if !m.docker.IsContainerRunning(proxyContainer) {
+	if !m.docker.IsContainerRunning(config.ProxyContainer()) {
 		return nil, false, fmt.Errorf("reverse proxy is not running. Run 'ingot global start' first")
 	}
 
@@ -235,7 +235,7 @@ func (m *Manager) Stop(projectName string) (bool, error) {
 	}
 
 	if share != nil {
-		if err := m.docker.RemoveFileFromVolume(vhostVolume, projectName+vhostSuffix); err != nil {
+		if err := m.docker.RemoveFileFromVolume(config.VhostsVolume(), projectName+vhostSuffix); err != nil {
 			return false, fmt.Errorf("failed to remove share vhost: %w", err)
 		}
 		// Until Caddy reloads it keeps serving the old vhost from memory, so
@@ -367,7 +367,7 @@ func (m *Manager) startQuickTunnel(projectName string) (string, error) {
 			projectLabel: projectName,
 			modeLabel:    ModeQuick,
 		},
-		Command: []string{"tunnel", "--no-autoupdate", "--url", proxyOrigin},
+		Command: []string{"tunnel", "--no-autoupdate", "--url", proxyOrigin()},
 	})
 	if err != nil {
 		return "", fmt.Errorf("failed to start tunnel container: %w", err)
@@ -395,20 +395,20 @@ func (m *Manager) startQuickTunnel(projectName string) (string, error) {
 // since) is replaced rather than reused.
 func (m *Manager) ensureNamedTunnel() error {
 	fingerprint := tokenFingerprint(m.config.ShareTunnelToken)
-	if info, err := m.docker.InspectContainer(NamedContainer); err == nil {
+	if info, err := m.docker.InspectContainer(NamedContainer()); err == nil {
 		if info.Labels[tokenLabel] == fingerprint {
 			if info.State == "running" {
 				return nil
 			}
-			if err := m.docker.StartContainer(NamedContainer); err == nil {
+			if err := m.docker.StartContainer(NamedContainer()); err == nil {
 				return m.checkNamedTunnelUp()
 			}
 		}
-		m.docker.RemoveContainer(NamedContainer, true)
+		m.docker.RemoveContainer(NamedContainer(), true)
 	}
 
 	err := m.docker.RunContainer(&docker.ContainerConfig{
-		Name:     NamedContainer,
+		Name:     NamedContainer(),
 		Image:    Image,
 		Detached: true,
 		Restart:  "unless-stopped",
@@ -435,9 +435,9 @@ func (m *Manager) ensureNamedTunnel() error {
 // with a URL that never loads.
 func (m *Manager) checkNamedTunnelUp() error {
 	time.Sleep(3 * time.Second)
-	if !m.docker.IsContainerRunning(NamedContainer) {
-		logs, _ := m.docker.RunWithOutput("logs", NamedContainer)
-		m.docker.RemoveContainer(NamedContainer, true)
+	if !m.docker.IsContainerRunning(NamedContainer()) {
+		logs, _ := m.docker.RunWithOutput("logs", NamedContainer())
+		m.docker.RemoveContainer(NamedContainer(), true)
 		return fmt.Errorf("named tunnel exited on startup (check INGOT_SHARE_TUNNEL_TOKEN). Last output:\n%s", lastLines(logs, 10))
 	}
 
@@ -454,7 +454,7 @@ func (m *Manager) teardownTunnel(projectName, mode string) {
 		return
 	}
 
-	remaining, err := m.docker.ListVolumeFiles(vhostVolume, "*"+vhostSuffix)
+	remaining, err := m.docker.ListVolumeFiles(config.VhostsVolume(), "*"+vhostSuffix)
 	if err != nil {
 		return
 	}
@@ -463,7 +463,7 @@ func (m *Manager) teardownTunnel(projectName, mode string) {
 			return
 		}
 	}
-	m.docker.RemoveContainer(NamedContainer, true)
+	m.docker.RemoveContainer(NamedContainer(), true)
 }
 
 func (m *Manager) writeVhost(projectName, host, mode, authLine string) error {
@@ -473,12 +473,12 @@ func (m *Manager) writeVhost(projectName, host, mode, authLine string) error {
 	}
 	vhost := shareVhost(projectName, host, mode, authLine, up)
 
-	if err := m.docker.WriteFileToVolume(vhostVolume, projectName+vhostSuffix, []byte(vhost)); err != nil {
+	if err := m.docker.WriteFileToVolume(config.VhostsVolume(), projectName+vhostSuffix, []byte(vhost)); err != nil {
 		return fmt.Errorf("failed to write share vhost: %w", err)
 	}
 
 	if err := m.ssl.ReloadCaddy(); err != nil {
-		m.docker.RemoveFileFromVolume(vhostVolume, projectName+vhostSuffix)
+		m.docker.RemoveFileFromVolume(config.VhostsVolume(), projectName+vhostSuffix)
 		m.reloadCaddy()
 		return fmt.Errorf("failed to reload Caddy: %w", err)
 	}
@@ -519,7 +519,7 @@ func shareEnding(projectName string, up ssl.Upstream) string {
 // port`), keeping its address, mode and password. A project that isn't
 // shared is left alone.
 func (m *Manager) RetargetPort(projectName, port string) error {
-	content, err := m.docker.ReadFileFromVolume(vhostVolume, projectName+vhostSuffix)
+	content, err := m.docker.ReadFileFromVolume(config.VhostsVolume(), projectName+vhostSuffix)
 	if err == docker.ErrFileNotFound {
 		return nil
 	}
@@ -535,12 +535,12 @@ func (m *Manager) rewriteVhost(projectName, content, updated string) error {
 	if updated == content {
 		return nil
 	}
-	if err := m.docker.WriteFileToVolume(vhostVolume, projectName+vhostSuffix, []byte(updated)); err != nil {
+	if err := m.docker.WriteFileToVolume(config.VhostsVolume(), projectName+vhostSuffix, []byte(updated)); err != nil {
 		return fmt.Errorf("failed to write share vhost: %w", err)
 	}
 	if err := m.reloadCaddy(); err != nil {
 		// Caddy keeps its old config, so put back the file that matches it.
-		if restoreErr := m.docker.WriteFileToVolume(vhostVolume, projectName+vhostSuffix, []byte(content)); restoreErr != nil {
+		if restoreErr := m.docker.WriteFileToVolume(config.VhostsVolume(), projectName+vhostSuffix, []byte(content)); restoreErr != nil {
 			return fmt.Errorf("Caddy rejected the change (%v), and restoring the old share vhost failed: %w", err, restoreErr)
 		}
 		return fmt.Errorf("Caddy rejected the change: %w", err)
@@ -552,7 +552,7 @@ func (m *Manager) rewriteVhost(projectName, content, updated string) error {
 // keeping its address, mode and password. A project that isn't shared is
 // left alone.
 func (m *Manager) RetargetLink(projectName string, up ssl.Upstream) error {
-	content, err := m.docker.ReadFileFromVolume(vhostVolume, projectName+vhostSuffix)
+	content, err := m.docker.ReadFileFromVolume(config.VhostsVolume(), projectName+vhostSuffix)
 	if err == docker.ErrFileNotFound {
 		return nil
 	}
@@ -565,7 +565,7 @@ func (m *Manager) RetargetLink(projectName string, up ssl.Upstream) error {
 // reloadCaddy applies vhost changes. A stopped Caddy isn't serving anything,
 // so there's nothing to reload.
 func (m *Manager) reloadCaddy() error {
-	if m.docker.IsContainerRunning(proxyContainer) {
+	if m.docker.IsContainerRunning(config.ProxyContainer()) {
 		return m.ssl.ReloadCaddy()
 	}
 	return nil
@@ -575,7 +575,7 @@ func (m *Manager) reloadCaddy() error {
 // ingot doesn't need a bcrypt dependency.
 func (m *Manager) hashPassword(password string) (string, error) {
 	// Sent on stdin rather than --plaintext, so it never shows in `ps`.
-	output, err := m.docker.RunWithInput(password+"\n", "exec", "-i", proxyContainer, "caddy", "hash-password")
+	output, err := m.docker.RunWithInput(password+"\n", "exec", "-i", config.ProxyContainer(), "caddy", "hash-password")
 	if err != nil {
 		return "", fmt.Errorf("failed to hash --auth password: %w", err)
 	}

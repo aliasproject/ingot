@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/aliasproject/ingot/internal/config"
 	"github.com/aliasproject/ingot/internal/idle"
 )
 
@@ -47,10 +48,11 @@ const LaravelRustCargoHome = "/usr/local/cargo"
 // cargoCacheVolumes maps Ingot's cargo cache volumes to the folders under
 // CARGO_HOME they hold. build/ is where new Laravel for Rust apps point
 // Cargo's build-dir ({cargo-cache-home}/build/laravel-rust).
+// The names carry the namespace (config.Name).
 var cargoCacheVolumes = []struct{ volume, dir string }{
-	{"ingot_cargo_registry", "registry"},
-	{"ingot_cargo_git", "git"},
-	{"ingot_cargo_build", "build"},
+	{"cargo_registry", "registry"},
+	{"cargo_git", "git"},
+	{"cargo_build", "build"},
 }
 
 // IsPHP reports whether the project runs on PHP, the default runtime.
@@ -277,7 +279,7 @@ func runtimeVolumes(project *Project) []string {
 	}
 	volumes := make([]string, 0, len(cargoCacheVolumes))
 	for _, v := range cargoCacheVolumes {
-		volumes = append(volumes, v.volume+":"+LaravelRustCargoHome+"/"+v.dir)
+		volumes = append(volumes, config.Name(v.volume)+":"+LaravelRustCargoHome+"/"+v.dir)
 	}
 	return volumes
 }

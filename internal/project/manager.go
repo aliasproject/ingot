@@ -759,7 +759,7 @@ func (m *Manager) List() ([]*Project, error) {
 
 		name := info.Labels["ingot.project.name"]
 		if name == "" {
-			name = strings.TrimPrefix(strings.TrimPrefix(containerName, idle.ContainerPrefix), idle.LegacyContainerPrefix)
+			name = strings.TrimPrefix(strings.TrimPrefix(containerName, idle.ContainerPrefix()), idle.LegacyContainerPrefix())
 		}
 
 		runtime := info.Labels[runtimeLabel]
@@ -842,7 +842,7 @@ func (m *Manager) StartNamed(containerNames []string) ([]string, error) {
 	started := make([]string, 0, len(containerNames))
 	for _, name := range containerNames {
 		// Paused before `global refresh` renamed it.
-		if renamed := idle.ContainerPrefix + strings.TrimPrefix(name, idle.LegacyContainerPrefix); strings.HasPrefix(name, idle.LegacyContainerPrefix) && !m.docker.ContainerExists(name) && m.docker.ContainerExists(renamed) {
+		if renamed := idle.ContainerPrefix() + strings.TrimPrefix(name, idle.LegacyContainerPrefix()); strings.HasPrefix(name, idle.LegacyContainerPrefix()) && !m.docker.ContainerExists(name) && m.docker.ContainerExists(renamed) {
 			name = renamed
 		}
 		if err := m.docker.StartContainer(name); err != nil {
@@ -1196,7 +1196,7 @@ func (m *Manager) runContainer(project *Project, image string) error {
 	// Resolve the DNS container's live IP on the internal network rather than
 	// relying on a hardcoded address that may belong to a different container.
 	dnsServers := []string{"1.1.1.1", "8.8.8.8"} // fallback to public resolvers
-	if dnsIP, err := m.docker.GetContainerIP("ingot_dns", networkConfig.BridgeName); err == nil && dnsIP != "" {
+	if dnsIP, err := m.docker.GetContainerIP(config.DNSContainer(), networkConfig.BridgeName); err == nil && dnsIP != "" {
 		dnsServers = []string{dnsIP, "1.1.1.1", "8.8.8.8"}
 	} else {
 		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Could not resolve ingot_dns IP (%v); falling back to public DNS. .test domains will not resolve.\n", err)
@@ -1359,10 +1359,10 @@ func (m *Manager) getRunningDatabases() ([]string, error) {
 	var databases []string
 	for _, container := range containers {
 		// ingot_mysql -> mysql
-		if !strings.HasPrefix(container, "ingot_") || !m.docker.IsContainerRunning(container) {
+		if !config.Owns(container) || !m.docker.IsContainerRunning(container) {
 			continue
 		}
-		databases = append(databases, strings.TrimPrefix(container, "ingot_"))
+		databases = append(databases, strings.TrimPrefix(container, config.Prefix()))
 	}
 	sort.Strings(databases)
 

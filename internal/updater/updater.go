@@ -87,6 +87,9 @@ func (u *Updater) CheckForUpdate() (*Release, bool, error) {
 // Update performs the self-update. It returns the path the new binary was
 // installed at, or "" when there was nothing to install.
 func (u *Updater) Update(force bool) (string, error) {
+	if err := config.RefuseHostChange("update"); err != nil {
+		return "", err
+	}
 	// Check for updates
 	release, isNewer, err := u.CheckForUpdate()
 	if err != nil {

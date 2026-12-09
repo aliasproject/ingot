@@ -61,12 +61,15 @@ func DatabaseDisplayName(dbType string) string {
 }
 
 // databaseVolume matches the volumes generateComposeConfig names
-// ingot_<name>-<version>; the name is the database type.
-var databaseVolume = regexp.MustCompile(`^ingot_(mysql|postgresql)-([0-9][0-9A-Za-z.]*)$`)
+// ingot_<name>-<version> (with the namespace's prefix, config.Prefix); the
+// name is the database type.
+func databaseVolume() *regexp.Regexp {
+	return regexp.MustCompile(`^` + regexp.QuoteMeta(config.Prefix()) + `(mysql|postgresql)-([0-9][0-9A-Za-z.]*)$`)
+}
 
 // databaseVolumeName is the volume a database's data lives in.
 func databaseVolumeName(name, version string) string {
-	return fmt.Sprintf("ingot_%s-%s", name, version)
+	return config.Name(fmt.Sprintf("%s-%s", name, version))
 }
 
 // databaseFromContainer reads a database's settings from its container:
@@ -74,7 +77,7 @@ func databaseVolumeName(name, version string) string {
 // labels existed) from its image tag and published port. ok is false for a
 // container that isn't a database.
 func databaseFromContainer(info *docker.ContainerInfo) (name string, db config.DatabaseConfig, ok bool) {
-	name = strings.TrimPrefix(info.Name, "ingot_")
+	name = strings.TrimPrefix(info.Name, config.Prefix())
 	if name == info.Name || name == "" {
 		return "", db, false
 	}
@@ -124,7 +127,7 @@ func databaseFromContainer(info *docker.ContainerInfo) (name string, db config.D
 func candidateVolumes(volumes []string, known map[string]config.DatabaseConfig) []string {
 	var out []string
 	for _, v := range volumes {
-		m := databaseVolume.FindStringSubmatch(v)
+		m := databaseVolume().FindStringSubmatch(v)
 		if m == nil {
 			continue
 		}
@@ -147,7 +150,7 @@ func orphanVolumes(volumes []string, known map[string]config.DatabaseConfig, ski
 		if skip[v] {
 			continue
 		}
-		m := databaseVolume.FindStringSubmatch(v)
+		m := databaseVolume().FindStringSubmatch(v)
 		byName[m[1]] = append(byName[m[1]], m[2])
 	}
 
@@ -189,7 +192,7 @@ func (m *Manager) loadDatabases() {
 	}
 	known := m.config.GetDatabases()
 
-	containers, err := m.docker.ListContainers("label=com.docker.compose.project=ingot")
+	containers, err := m.docker.ListContainers("label=com.docker.compose.project=" + config.ComposeProject())
 	if err != nil {
 		warn("Couldn't read the configured databases from Docker: %v", err)
 		return
@@ -217,7 +220,7 @@ func (m *Manager) loadDatabases() {
 		known[name] = db
 	}
 
-	volumes, err := m.docker.ListVolumes("name=ingot_")
+	volumes, err := m.docker.ListVolumes("name=" + config.Prefix())
 	if err != nil {
 		warn("Couldn't list the database volumes: %v", err)
 		return

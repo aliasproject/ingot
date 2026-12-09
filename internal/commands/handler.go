@@ -67,6 +67,14 @@ func (h *Handler) Execute(args []string) error {
 	command := args[1]
 	commandArgs := args[2:]
 
+	// A namespaced Ingot shares the host with the real one: refuse what
+	// would change it before any prompt or sudo.
+	if action := hostChangingCommand(args[1:]); action != "" {
+		if err := config.RefuseHostChange(action); err != nil {
+			return err
+		}
+	}
+
 	// Handle compound commands
 	switch command {
 	case "global":
@@ -162,6 +170,24 @@ func (h *Handler) Execute(args []string) error {
 		// Try to execute command in container if project is initialized
 		return h.handleContainerExec(command, commandArgs)
 	}
+}
+
+// hostChangingCommand names the command in args (without the program name)
+// when it changes the host rather than Docker: the trust store, the DNS
+// resolver or the installed binary. "" for every other command.
+func hostChangingCommand(args []string) string {
+	if len(args) == 0 {
+		return ""
+	}
+	switch args[0] {
+	case "install", "uninstall", "update", "dns-setup", "dns-cleanup":
+		return args[0]
+	case "cert":
+		if len(args) > 1 && args[1] == "install" {
+			return "cert install"
+		}
+	}
+	return ""
 }
 
 // handleDefaultCommand shows status or help when no command is specified
@@ -525,7 +551,7 @@ func (h *Handler) handleCertRenew(args []string) error {
 	}
 
 	if renewed > 0 {
-		if h.docker.IsContainerRunning("ingot_proxy") {
+		if h.docker.IsContainerRunning(config.ProxyContainer()) {
 			if err := h.ssl.ReloadCaddy(); err != nil {
 				errs = append(errs, fmt.Sprintf("failed to reload Caddy: %v. Run 'ingot global restart' to load the new certificates", err))
 			}
@@ -943,7 +969,7 @@ func (h *Handler) renameOldContainers() {
 	if len(renamed) == 0 {
 		return
 	}
-	if h.docker.IsContainerRunning("ingot_proxy") {
+	if h.docker.IsContainerRunning(config.ProxyContainer()) {
 		if err := h.ssl.ReloadCaddy(); err != nil {
 			fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Couldn't reload Caddy after renaming project containers: %v. Run 'ingot global restart'.\n", err)
 		}
@@ -1387,7 +1413,7 @@ func (h *Handler) handleList() error {
 	// can't be read, call none of them asleep rather than all of them.
 	waking := false
 	var stopped map[string]bool
-	if h.docker.IsContainerRunning(services.IdleContainer) {
+	if h.docker.IsContainerRunning(services.IdleContainer()) {
 		for _, proj := range projects {
 			if proj.Status == "stopped" {
 				if s, err := h.ssl.StoppedProjects(); err == nil {
@@ -1732,8 +1758,10 @@ func (h *Handler) handleLogs(args []string) error {
 
 	// Show specific container logs
 	container := args[0]
-	if !strings.HasPrefix(container, "ingot_") {
-		container = "ingot_" + container
+	// "proxy" and "ingot_proxy" both mean this namespace's proxy; a name
+	// outside the namespace is never read.
+	if !config.Owns(container) {
+		container = config.Name(strings.TrimPrefix(container, "ingot_"))
 	}
 
 	return h.docker.StreamOutput(
@@ -1753,7 +1781,7 @@ func (h *Handler) handleNetworkHelp() error {
 	fmt.Printf("Host IP: %s\n\n", hostIP)
 	fmt.Println("NETWORK ACCESS OPTIONS:")
 	fmt.Println("\n1. Router DNS Configuration (Recommended):")
-	fmt.Printf("   Configure your router to forward *.test domains to %s:5354\n", hostIP)
+	fmt.Printf("   Configure your router to forward *.test domains to %s:%s\n", hostIP, h.config.Ports().DNS)
 	fmt.Println("\n2. Device DNS Configuration:")
 	fmt.Printf("   Set your device's DNS server to %s\n", hostIP)
 	fmt.Println("\n3. Direct IP Access:")
@@ -1981,7 +2009,7 @@ func (h *Handler) showStatus() error {
 	if hostIP, err := services.GetHostIP(); err == nil {
 		fmt.Printf("\n" + utils.Colorize("[NETWORK]", utils.ColorCyan) + " Network:\n")
 		fmt.Printf("  Host IP: %s\n", hostIP)
-		fmt.Printf("  DNS Port: 5354\n")
+		fmt.Printf("  DNS Port: %s\n", h.config.Ports().DNS)
 	}
 
 	fmt.Println()

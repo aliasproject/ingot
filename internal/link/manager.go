@@ -25,19 +25,19 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aliasproject/ingot/internal/config"
 	"github.com/aliasproject/ingot/internal/docker"
 	"github.com/aliasproject/ingot/internal/ssl"
 )
 
 const (
-	relayPrefix  = "ingot_link_"
 	projectLabel = "ingot.link.project"
 	portLabel    = "ingot.link.port"
 )
 
 // RelayContainer is the name of a link's relay container.
 func RelayContainer(project string) string {
-	return relayPrefix + project
+	return config.Name("link_" + project)
 }
 
 // validProject is what a linked project's name, its folder's name, must
@@ -146,7 +146,7 @@ func (m *Manager) Remove(project string) error {
 // group 0 first: the relay and the proxy both run the Caddy image as uid
 // 1000 in group 0, and the volume itself belongs to root.
 func (m *Manager) startRelay(l *ssl.Link) error {
-	if err := m.docker.Run("run", "--rm", "-v", "ingot_vhosts:/vhosts", "alpine:latest",
+	if err := m.docker.Run("run", "--rm", "-v", config.VhostsVolume()+":/vhosts", "alpine:latest",
 		"sh", "-c", "mkdir -p /vhosts/"+ssl.LinkSocketDir+" && chgrp 0 /vhosts/"+ssl.LinkSocketDir+" && chmod 0775 /vhosts/"+ssl.LinkSocketDir); err != nil {
 		return fmt.Errorf("failed to prepare the link socket folder: %w", err)
 	}
@@ -157,7 +157,7 @@ func (m *Manager) startRelay(l *ssl.Link) error {
 		Detached:    true,
 		Restart:     "unless-stopped",
 		Network:     "host",
-		Volumes:     []string{"ingot_vhosts:/vhosts"},
+		Volumes:     []string{config.VhostsVolume() + ":/vhosts"},
 		Environment: map[string]string{"INGOT_LINK_CADDYFILE": relayCaddyfile(socket, l.Port)},
 		Labels:      map[string]string{projectLabel: l.Project, portLabel: l.Port},
 		// A socket left by an earlier run would make the bind fail.
@@ -204,7 +204,7 @@ func (m *Manager) RemoveAllRelays() {
 
 func (m *Manager) removeRelay(project string) {
 	m.docker.RemoveContainer(RelayContainer(project), true)
-	m.docker.RemoveFileFromVolume("ingot_vhosts", ssl.LinkSocketDir+"/"+project+".sock")
+	m.docker.RemoveFileFromVolume(config.VhostsVolume(), ssl.LinkSocketDir+"/"+project+".sock")
 }
 
 // relayCaddyfile is a relay's whole config.

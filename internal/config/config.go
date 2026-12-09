@@ -1,7 +1,9 @@
 package config
 
 import (
+	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -39,8 +41,22 @@ type Config struct {
 	AutoStartGlobal   bool
 
 	// Network
-	HostIP  string
-	DNSPort string
+	HostIP string
+
+	// Host ports the global services publish (INGOT_HTTP_PORT,
+	// INGOT_HTTPS_PORT, INGOT_DNS_PORT, INGOT_MAIL_SMTP_PORT,
+	// INGOT_MAIL_UI_PORT). The defaults are the ports Ingot has always
+	// used; a namespaced test run beside a real Ingot sets its own.
+	HTTPPort     string
+	HTTPSPort    string
+	DNSPort      string
+	MailSMTPPort string
+	MailUIPort   string
+
+	// DatabasePort is the first host port a new database may take
+	// (INGOT_DATABASE_PORT). Empty means each type's usual port: 3306 for
+	// MySQL, 5432 for PostgreSQL.
+	DatabasePort string
 
 	// Features
 	EnableSSL bool
@@ -89,7 +105,11 @@ func Get() *Config {
 func (c *Config) initialize() {
 	// Set defaults
 	c.DefaultPHPVersion = DefaultPHPVersion
-	c.DNSPort = "53"
+	c.HTTPPort = "80"
+	c.HTTPSPort = "443"
+	c.DNSPort = "5354"
+	c.MailSMTPPort = "1025"
+	c.MailUIPort = "8025"
 	c.EnableSSL = true
 	c.EnableDNS = true
 	c.AutoStartGlobal = true
@@ -166,8 +186,17 @@ func (c *Config) loadFromEnvironment() {
 		c.HostIP = hostIP
 	}
 
-	if dnsPort := os.Getenv("INGOT_DNS_PORT"); dnsPort != "" {
-		c.DNSPort = dnsPort
+	for env, field := range map[string]*string{
+		"INGOT_HTTP_PORT":      &c.HTTPPort,
+		"INGOT_HTTPS_PORT":     &c.HTTPSPort,
+		"INGOT_DNS_PORT":       &c.DNSPort,
+		"INGOT_MAIL_SMTP_PORT": &c.MailSMTPPort,
+		"INGOT_MAIL_UI_PORT":   &c.MailUIPort,
+		"INGOT_DATABASE_PORT":  &c.DatabasePort,
+	} {
+		if v := strings.TrimSpace(os.Getenv(env)); v != "" {
+			*field = v
+		}
 	}
 
 	// Feature flags
@@ -252,10 +281,56 @@ type NetworkConfig struct {
 	InternalNet string `json:"internal_net"`
 }
 
-// GetNetworkConfig returns the default network configuration
+// GetNetworkConfig returns the network configuration: the compose
+// network the global services and projects share (NetworkName).
 func GetNetworkConfig() *NetworkConfig {
 	return &NetworkConfig{
-		BridgeName:  "ingot_internal",
-		InternalNet: "ingot_internal",
+		BridgeName:  NetworkName(),
+		InternalNet: NetworkName(),
 	}
+}
+
+// HostPorts are the host ports the global services publish.
+type HostPorts struct {
+	HTTP, HTTPS, DNS, MailSMTP, MailUI string
+}
+
+// Ports returns the host ports, with the usual ones for any left unset (a
+// Config built without Get, as tests do, has none set).
+func (c *Config) Ports() HostPorts {
+	or := func(v, def string) string {
+		if v == "" {
+			return def
+		}
+		return v
+	}
+	return HostPorts{
+		HTTP:     or(c.HTTPPort, "80"),
+		HTTPS:    or(c.HTTPSPort, "443"),
+		DNS:      or(c.DNSPort, "5354"),
+		MailSMTP: or(c.MailSMTPPort, "1025"),
+		MailUI:   or(c.MailUIPort, "8025"),
+	}
+}
+
+// ValidatePorts reports a host port setting that isn't a port number, so a
+// typo fails before compose half-starts the services.
+func (c *Config) ValidatePorts() error {
+	for _, p := range []struct{ env, value string }{
+		{"INGOT_HTTP_PORT", c.HTTPPort},
+		{"INGOT_HTTPS_PORT", c.HTTPSPort},
+		{"INGOT_DNS_PORT", c.DNSPort},
+		{"INGOT_MAIL_SMTP_PORT", c.MailSMTPPort},
+		{"INGOT_MAIL_UI_PORT", c.MailUIPort},
+		{"INGOT_DATABASE_PORT", c.DatabasePort},
+	} {
+		if p.value == "" && p.env == "INGOT_DATABASE_PORT" {
+			continue
+		}
+		n, err := strconv.Atoi(p.value)
+		if err != nil || n < 1 || n > 65535 {
+			return fmt.Errorf("%s=%q isn't a port number (1-65535)", p.env, p.value)
+		}
+	}
+	return nil
 }

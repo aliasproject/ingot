@@ -36,6 +36,9 @@ func NewInstaller(dockerClient *docker.Client, cfg *config.Config, svc *services
 // repeat), so if a previous attempt failed partway through, calling this
 // again resumes from wherever it left off instead of starting over.
 func (i *Installer) Install() error {
+	if err := config.RefuseHostChange("install"); err != nil {
+		return err
+	}
 	verb := "Installing"
 	if i.config.IsInstalled() {
 		verb = "Resuming setup for"
@@ -232,9 +235,9 @@ func (i *Installer) showSuccessMessage() {
 
 	// Show network info
 	if hostIP, err := services.GetHostIP(); err == nil {
-		fmt.Printf(utils.Colorize("[NETWORK]", utils.ColorCyan)+" Network: %s:5354 (DNS)\n", hostIP)
+		fmt.Printf(utils.Colorize("[NETWORK]", utils.ColorCyan)+" Network: %s:%s (DNS)\n", hostIP, i.config.Ports().DNS)
 		// Mailpit listens on this machine only (ALI-1242), not on hostIP.
-		fmt.Println(utils.Colorize("[MAIL]", utils.ColorBlue) + " Mailpit: http://127.0.0.1:8025")
+		fmt.Println(utils.Colorize("[MAIL]", utils.ColorBlue) + " Mailpit: http://127.0.0.1:" + i.config.Ports().MailUI)
 	}
 }
 
