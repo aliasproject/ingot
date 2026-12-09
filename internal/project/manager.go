@@ -988,7 +988,8 @@ type ProjectStatus struct {
 // image a real project of the same name runs.
 func localBuildImage(project *Project) string {
 	if config.Namespace() != "" {
-		return fmt.Sprintf("local/%s:latest", config.Name(project.Name))
+		// Lower-cased: a repository name can't hold capitals.
+		return fmt.Sprintf("local/%s:latest", strings.ToLower(config.Name(project.Name)))
 	}
 	return fmt.Sprintf("local/%s:latest", project.Name)
 }
