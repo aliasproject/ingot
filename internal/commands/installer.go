@@ -84,10 +84,17 @@ func (i *Installer) Install() error {
 	}
 
 	// Step 7: Optional - Install CA certificate
+	// Optional too, and needs sudo: without a terminal (and no --yes) it's
+	// skipped with a note rather than failing the whole install.
 	fmt.Println()
-	installCA, err := utils.Confirm("Install CA certificate to system?")
-	if err != nil {
-		return err
+	installCA := false
+	if utils.AssumeYes || utils.StdinIsTerminal() {
+		var err error
+		if installCA, err = utils.Confirm("Install CA certificate to system?"); err != nil {
+			return err
+		}
+	} else {
+		fmt.Println("  CA certificate not installed (no terminal): run 'ingot cert install' to trust *.test")
 	}
 	if installCA {
 		if err := i.ssl.InstallCertificate(); err != nil {

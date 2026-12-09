@@ -406,12 +406,15 @@ with an error naming the flag, rather than guessing:
 ```bash
 ingot start 8.4 --server-root /app/public          # a new PHP project
 ingot start --image pull:node:22 --port 3000 --mount workdir   # an app
-ingot start --image dockerfile --build-arg NPM_TOKEN=   # skip a build arg
+ingot start --image dockerfile --build-arg APP_ENV=dev  # NAME= skips one
 ingot remove --yes
 ingot database remove mysql --yes
 ```
 
-`--yes` (or `INGOT_ASSUME_YES=1`) answers yes/no confirmations.
+`--yes` (or `INGOT_ASSUME_YES=1`) answers yes/no confirmations. Pass
+secrets as `INGOT_BUILD_ARG_<NAME>` in the environment rather than with
+`--build-arg`, which shows in `ps` and shell history; an empty value builds
+without the arg.
 
 ## Environment variables
 

@@ -305,7 +305,14 @@ const BuildArgEnvPrefix = "INGOT_BUILD_ARG_"
 // SecretBuildArgFromEnv returns INGOT_BUILD_ARG_<KEY>, or "". The key is
 // upper-cased, since IsSecretBuildArg matches names in any case.
 func SecretBuildArgFromEnv(key string) string {
-	return os.Getenv(BuildArgEnvPrefix + strings.ToUpper(key))
+	value, _ := secretBuildArgEnv(key)
+	return value
+}
+
+// secretBuildArgEnv is SecretBuildArgFromEnv, with whether the variable is
+// set at all: set but empty means "build without it".
+func secretBuildArgEnv(key string) (string, bool) {
+	return os.LookupEnv(BuildArgEnvPrefix + strings.ToUpper(key))
 }
 
 // resolveBuildArgs fills in secret build args that have no value (because
@@ -318,11 +325,12 @@ func resolveBuildArgs(args map[string]string) (map[string]string, error) {
 	for _, key := range slices.Sorted(maps.Keys(args)) {
 		value := args[key]
 		if value == "" && IsSecretBuildArg(key) {
-			value = SecretBuildArgFromEnv(key)
-			if value == "" {
+			var set bool
+			value, set = secretBuildArgEnv(key)
+			if value == "" && !set {
 				var err error
 				env := BuildArgEnvPrefix + strings.ToUpper(key)
-				value, err = utils.Ask(fmt.Sprintf("  %s for the image build (not saved; set %s to skip this prompt): ", key, env), env+"=<value> in the environment")
+				value, err = utils.Ask(fmt.Sprintf("  %s for the image build (not saved; set %s to skip this prompt): ", key, env), env+"=<value> in the environment (empty to build without it)")
 				if err != nil {
 					return nil, err
 				}

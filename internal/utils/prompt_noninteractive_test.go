@@ -2,6 +2,7 @@ package utils
 
 import (
 	"errors"
+	"os"
 	"strings"
 	"testing"
 )
@@ -74,4 +75,19 @@ func TestPromptsAtATerminal(t *testing.T) {
 	needsAnswer(t, err, "--yes")
 	_, err = Ask("Root: ", "--server-root")
 	needsAnswer(t, err, "--server-root")
+}
+
+// /dev/null is a character device, but not a terminal.
+func TestDevNullIsNotATerminal(t *testing.T) {
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Skip(err)
+	}
+	defer null.Close()
+	saved := os.Stdin
+	t.Cleanup(func() { os.Stdin = saved })
+	os.Stdin = null
+	if StdinIsTerminal() {
+		t.Error("StdinIsTerminal() with stdin from /dev/null = true")
+	}
 }

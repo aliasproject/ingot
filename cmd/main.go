@@ -57,6 +57,13 @@ func main() {
 	// Create command handler
 	handler := commands.NewHandler(dockerClient, cfg)
 
+	// --yes is read here too: the first-run installer below runs before
+	// Execute and asks its own confirmation.
+	if rest, yes := commands.TakeYesFlag(os.Args[1:]); yes {
+		utils.AssumeYes = true
+		os.Args = append(os.Args[:1:1], rest...)
+	}
+
 	// Check if this is an install command
 	if len(os.Args) > 1 && os.Args[1] == "install" {
 		if err := handler.Execute(os.Args); err != nil {

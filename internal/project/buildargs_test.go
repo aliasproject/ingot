@@ -3,6 +3,8 @@ package project
 import (
 	"strings"
 	"testing"
+
+	"github.com/aliasproject/ingot/internal/utils"
 )
 
 func TestIsSecretBuildArg(t *testing.T) {
@@ -72,6 +74,26 @@ func TestResolveBuildArgsReadsSecretsFromEnv(t *testing.T) {
 	}
 	if resolved["APP_UID"] != "1000" {
 		t.Errorf("APP_UID = %q, want 1000", resolved["APP_UID"])
+	}
+}
+
+// Without a terminal, a secret arg with no value fails naming its
+// variable; set but empty builds without it.
+func TestResolveBuildArgsWithoutATerminal(t *testing.T) {
+	saved := utils.StdinIsTerminal
+	t.Cleanup(func() { utils.StdinIsTerminal = saved })
+	utils.StdinIsTerminal = func() bool { return false }
+
+	if _, err := resolveBuildArgs(map[string]string{"GITHUB_TOKEN": ""}); err == nil || !strings.Contains(err.Error(), "INGOT_BUILD_ARG_GITHUB_TOKEN") {
+		t.Errorf("unset: err = %v, want one naming INGOT_BUILD_ARG_GITHUB_TOKEN", err)
+	}
+	t.Setenv("INGOT_BUILD_ARG_GITHUB_TOKEN", "")
+	resolved, err := resolveBuildArgs(map[string]string{"GITHUB_TOKEN": ""})
+	if err != nil {
+		t.Fatalf("set but empty: %v, want a build without it", err)
+	}
+	if _, ok := resolved["GITHUB_TOKEN"]; ok {
+		t.Errorf("set but empty: resolved = %v, want GITHUB_TOKEN left out", resolved)
 	}
 }
 

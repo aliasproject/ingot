@@ -890,6 +890,14 @@ func (h *Handler) handleStart(args ...string) error {
 	} else if flags.serverRoot != "" && proj.Status == "not initialized" {
 		fmt.Printf(utils.Colorize("[INFO]", utils.ColorBlue)+" Ignoring --server-root: '%s' is %s, which serves its own files\n", proj.Name, proj.Kind())
 	}
+	if proj.Status == "not initialized" {
+		if flags.port != "" && imageChoice.Port == "" {
+			fmt.Println(utils.Colorize("[INFO]", utils.ColorBlue) + " Ignoring --port: only an app on its own image listens on a port of its choosing")
+		}
+		if flags.mount != "" && imageChoice.Mount == "" {
+			fmt.Println(utils.Colorize("[INFO]", utils.ColorBlue) + " Ignoring --mount: this image always gets the project folder at /app")
+		}
+	}
 
 	// Setup cleanup function that will be called on any failure
 	//
@@ -1032,30 +1040,6 @@ func (h *Handler) renameOldContainers() {
 	fmt.Printf(utils.Colorize("[INFO]", utils.ColorBlue)+" Renamed %d project container(s) from ingot_php_<name> to ingot_project_<name>\n", len(renamed))
 }
 
-// takeNameFlag takes `--name <name>` or `--name=<name>` out of start's
-// arguments, leaving the rest (a PHP version) in order.
-func takeNameFlag(args []string) (name string, rest []string, err error) {
-	var named []string
-	var others []string
-	// Only --name here; the other setup flags stay in rest.
-	for i := 0; i < len(args); i++ {
-		if args[i] == "--name" || strings.HasPrefix(args[i], "--name=") {
-			named = append(named, args[i])
-			if args[i] == "--name" && i+1 < len(args) {
-				named = append(named, args[i+1])
-				i++
-			}
-			continue
-		}
-		others = append(others, args[i])
-	}
-	flags, _, err := takeSetupFlags(named)
-	if err != nil {
-		return "", nil, err
-	}
-	return flags.name, others, nil
-}
-
 // startPHPVersion is the PHP version `ingot start` asks Start for. A
 // non-PHP project has none (""). Otherwise a valid version argument wins,
 // as it always has, custom image or not. A new PHP project on the prebuilt
@@ -1102,6 +1086,12 @@ func promptForBuildArgs(dockerfilePath string, given map[string]string) (map[str
 	argNames := project.DetectBuildArgs(dockerfilePath)
 	if len(argNames) == 0 {
 		return nil, nil
+	}
+
+	for name := range given {
+		if !slices.Contains(argNames, name) {
+			fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" --build-arg %s: the Dockerfile has no ARG %s without a default, so it isn't used\n", name, name)
+		}
 	}
 
 	fmt.Println("This Dockerfile declares build arguments with no default value:")

@@ -28,7 +28,14 @@ func assumeYesFromEnv(v string) bool {
 // tests can stand in for a terminal.
 var StdinIsTerminal = func() bool {
 	info, err := os.Stdin.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice != 0
+	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
+		return false
+	}
+	// /dev/null is a character device too, but nobody types there.
+	if null, err := os.Stat(os.DevNull); err == nil && os.SameFile(info, null) {
+		return false
+	}
+	return true
 }
 
 // stdin is read by every prompt through one buffer, so typed-ahead lines
@@ -73,7 +80,7 @@ func (e *NeedsAnswerError) Error() string {
 // asking. Off a terminal it fails, naming --yes.
 func Confirm(prompt string) (bool, error) {
 	if AssumeYes {
-		fmt.Printf("%s (y/n): yes (--yes)\n", prompt)
+		fmt.Printf("%s (y/n): yes (--yes or INGOT_ASSUME_YES)\n", prompt)
 		return true, nil
 	}
 	if !StdinIsTerminal() {

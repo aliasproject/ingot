@@ -119,7 +119,10 @@ const (
 // first, for any command, or anywhere after a command that asks for
 // confirmation. It's never taken from exec's or a container command's
 // own arguments.
-func takeYesFlag(args []string) ([]string, bool) {
+func takeYesFlag(args []string) ([]string, bool) { return TakeYesFlag(args) }
+
+// TakeYesFlag is takeYesFlag, for main.
+func TakeYesFlag(args []string) ([]string, bool) {
 	yes := false
 	if len(args) > 0 && (args[0] == "--yes" || args[0] == "-y") {
 		yes, args = true, args[1:]
