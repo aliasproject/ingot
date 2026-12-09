@@ -59,8 +59,15 @@ func main() {
 		return
 	}
 
-	// Check for first-time installation
-	if !cfg.IsInstalled() {
+	// Check for first-time installation. version and doctor never
+	// install anything, and --json output is only ever the JSON: neither
+	// runs the installer, whose banners would go to stdout.
+	noDocker, _ := commands.NoDockerCommand(os.Args[1:])
+	if !cfg.IsInstalled() && noDocker == "" && commands.WantsJSON(os.Args[1:]) {
+		fmt.Fprintln(os.Stderr, "Error: Ingot isn't set up yet. Run 'ingot install' first")
+		os.Exit(1)
+	}
+	if !cfg.IsInstalled() && noDocker == "" {
 		fmt.Println(utils.Colorize("[INGOT]", utils.ColorCyan) + " Welcome to Ingot! Installing for first-time use...")
 		installer := commands.NewInstaller(dockerClient, cfg, handler.GetServices(), handler.GetSSL())
 		if err := installer.Install(); err != nil {

@@ -222,6 +222,9 @@ func TestParseLogsArgs(t *testing.T) {
 		{"proxy --tail=20", []string{"logs", "-f", "--tail", "20", "c"}, "proxy"},
 		{"--tail", nil, ""},
 		{"--tail many", nil, ""},
+		{"--tail=", nil, ""},
+		{"--tail +5", nil, ""},
+		{"--tail -1", nil, ""},
 		{"--bogus", nil, ""},
 		{"a b", nil, ""},
 	} {
@@ -238,6 +241,24 @@ func TestParseLogsArgs(t *testing.T) {
 		}
 		if got := opts.dockerArgs("c"); !reflect.DeepEqual(got, tc.want) || opts.container != tc.name {
 			t.Errorf("parseLogsArgs(%q) = %v (container %q), want %v (%q)", tc.args, got, opts.container, tc.want, tc.name)
+		}
+	}
+}
+
+// main skips the first-run installer for these, so its banners never
+// reach a --json caller's stdout.
+func TestWantsJSON(t *testing.T) {
+	for args, want := range map[string]bool{
+		"status --json":  true,
+		"--json list":    true,
+		"--json exec ls": true, // an error later, but still a JSON caller
+		"status":         false,
+		"exec ls --json": false,
+		"database list":  false,
+		"":               false,
+	} {
+		if got := WantsJSON(strings.Fields(args)); got != want {
+			t.Errorf("WantsJSON(%q) = %v, want %v", args, got, want)
 		}
 	}
 }

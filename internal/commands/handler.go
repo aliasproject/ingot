@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/aliasproject/ingot/internal/config"
@@ -1398,25 +1397,10 @@ func (h *Handler) handleList() error {
 	if err != nil {
 		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Couldn't read linked projects: %v\n", err)
 	}
-	if h.json {
-		out := listJSON{Projects: []projectJSON{}, Links: []linkJSON{}}
-		for _, proj := range projects {
-			out.Projects = append(out.Projects, toProjectJSON(proj, h.projectAsleep(proj.Name, proj.Status)))
-		}
-		for _, l := range links {
-			out.Links = append(out.Links, toLinkJSON(l, listening(l.Port)))
-		}
-		return h.emit(out)
-	}
-
-	if len(projects) == 0 && len(links) == 0 {
-		fmt.Println("No projects found")
-		return nil
-	}
-
 	// Telling asleep from stopped costs a throwaway container, so only look
-	// when some project is down and ingot_idle could wake it. If the vhosts
-	// can't be read, call none of them asleep rather than all of them.
+	// (once) when some project is down and ingot_idle could wake it. If the
+	// vhosts can't be read, call none of them asleep rather than all of
+	// them.
 	waking := false
 	var stopped map[string]bool
 	if h.docker.IsContainerRunning(services.IdleContainer) {
@@ -1429,9 +1413,29 @@ func (h *Handler) handleList() error {
 			}
 		}
 	}
+	asleep := func(proj *project.Project) bool {
+		return proj.Status == "stopped" && waking && !stopped[proj.Name]
+	}
+
+	if h.json {
+		out := listJSON{Projects: []projectJSON{}, Links: []linkJSON{}}
+		for _, proj := range projects {
+			out.Projects = append(out.Projects, toProjectJSON(proj, asleep(proj)))
+		}
+		for _, l := range links {
+			out.Links = append(out.Links, toLinkJSON(l, listening(l.Port)))
+		}
+		return h.emit(out)
+	}
+
+	if len(projects) == 0 && len(links) == 0 {
+		fmt.Println("No projects found")
+		return nil
+	}
+
 	fmt.Printf("Found %d project(s):\n\n", len(projects)+len(links))
 	for _, proj := range projects {
-		asleep := waking && !stopped[proj.Name]
+		asleep := asleep(proj)
 		fmt.Printf("  %s (%s)\n", proj.Name, h.formatProjectStatus(proj.Status, asleep))
 		fmt.Printf("    Runtime: %s\n", proj.RuntimeName())
 		fmt.Printf("    Path: %s\n", proj.Path)
@@ -1776,6 +1780,9 @@ func parseLogsArgs(args []string) (logsOptions, error) {
 			opts.tail = args[i]
 		case strings.HasPrefix(a, "--tail="):
 			opts.tail = strings.TrimPrefix(a, "--tail=")
+			if opts.tail == "" {
+				return opts, fmt.Errorf("--tail= needs a number of lines")
+			}
 		case strings.HasPrefix(a, "-"):
 			return opts, fmt.Errorf("unknown logs option %s. Use: ingot logs [container] [--no-follow] [--tail N]", a)
 		case opts.container == "":
@@ -1785,7 +1792,8 @@ func parseLogsArgs(args []string) (logsOptions, error) {
 		}
 	}
 	if opts.tail != "" {
-		if n, err := strconv.Atoi(opts.tail); err != nil || n < 0 {
+		// Digits only: Atoi would also take "+5", which goes to docker as is.
+		if strings.Trim(opts.tail, "0123456789") != "" {
 			return opts, fmt.Errorf("--tail needs a number of lines, got %q", opts.tail)
 		}
 	}

@@ -190,7 +190,6 @@ type listJSON struct {
 // statusJSON is `ingot status --json`.
 type statusJSON struct {
 	Version   string        `json:"version"`
-	Namespace string        `json:"namespace,omitempty"`
 	Installed bool          `json:"installed"`
 	Binary    string        `json:"binary"`
 	Services  []serviceJSON `json:"services"`
@@ -199,6 +198,9 @@ type statusJSON struct {
 	Project *projectJSON `json:"project"`
 	Link    *linkJSON    `json:"link"`
 	Network networkJSON  `json:"network"`
+	// Warnings are lookups that failed, so a missing service list or a
+	// null project isn't taken for "none".
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 type networkJSON struct {
@@ -291,9 +293,14 @@ func (h *Handler) statusJSON() statusJSON {
 	}
 	if svcs, err := h.services.Status(); err == nil {
 		out.Services = servicesJSON(svcs)
+	} else {
+		out.Warnings = append(out.Warnings, "services: "+err.Error())
 	}
 
 	proj, err := h.projects.GetCurrentProject()
+	if err != nil {
+		out.Warnings = append(out.Warnings, "project: "+err.Error())
+	}
 	if err == nil && proj.Status == "not initialized" {
 		if l, err := h.ssl.ReadLink(proj.Name); err == nil && l != nil {
 			lj := toLinkJSON(l, listening(l.Port))
@@ -333,6 +340,13 @@ func NoDockerCommand(args []string) (string, bool) {
 		return "version", asJSON
 	}
 	return "", false
+}
+
+// WantsJSON reports whether args (without the program name) ask for
+// --json output, valid or not.
+func WantsJSON(args []string) bool {
+	_, asJSON, _ := takeJSONFlag(args)
+	return asJSON
 }
 
 // PrintVersion prints the version, as `ingot version [--json]` does.
