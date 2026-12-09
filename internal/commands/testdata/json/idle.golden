@@ -1,0 +1,7 @@
+{
+  "project": "blog",
+  "setting": "2h",
+  "global_timeout": "30m",
+  "description": "stops after 2h idle (project setting)",
+  "waker_running": true
+}

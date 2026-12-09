@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,6 +32,11 @@ type Handler struct {
 	share    *share.Manager
 	links    *link.Manager
 	updater  *updater.Updater
+
+	// json is set by --json: the command prints one JSON document on
+	// jsonOut (the real stdout) and everything else on stderr.
+	json    bool
+	jsonOut io.Writer
 }
 
 // NewHandler creates a new command handler
@@ -60,6 +66,21 @@ func (h *Handler) GetSSL() *ssl.Manager {
 
 // Execute processes the command line arguments and executes the appropriate command
 func (h *Handler) Execute(args []string) error {
+	rest, asJSON, err := takeJSONFlag(args[1:])
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		// Stray output (warnings, progress) from anything the command
+		// calls goes to stderr, so stdout holds only the JSON document.
+		utils.DisableColor()
+		h.json, h.jsonOut = true, os.Stdout
+		stdout := os.Stdout
+		os.Stdout = os.Stderr
+		defer func() { os.Stdout = stdout }()
+	}
+	args = append(args[:1:1], rest...)
+
 	if len(args) < 2 {
 		return h.handleDefaultCommand()
 	}
@@ -1376,15 +1397,10 @@ func (h *Handler) handleList() error {
 	if err != nil {
 		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Couldn't read linked projects: %v\n", err)
 	}
-
-	if len(projects) == 0 && len(links) == 0 {
-		fmt.Println("No projects found")
-		return nil
-	}
-
 	// Telling asleep from stopped costs a throwaway container, so only look
-	// when some project is down and ingot_idle could wake it. If the vhosts
-	// can't be read, call none of them asleep rather than all of them.
+	// (once) when some project is down and ingot_idle could wake it. If the
+	// vhosts can't be read, call none of them asleep rather than all of
+	// them.
 	waking := false
 	var stopped map[string]bool
 	if h.docker.IsContainerRunning(services.IdleContainer) {
@@ -1397,9 +1413,29 @@ func (h *Handler) handleList() error {
 			}
 		}
 	}
+	isAsleep := func(proj *project.Project) bool {
+		return proj.Status == "stopped" && waking && !stopped[proj.Name]
+	}
+
+	if h.json {
+		out := listJSON{Projects: []projectJSON{}, Links: []linkJSON{}}
+		for _, proj := range projects {
+			out.Projects = append(out.Projects, toProjectJSON(proj, isAsleep(proj)))
+		}
+		for _, l := range links {
+			out.Links = append(out.Links, toLinkJSON(l, listening(l.Port)))
+		}
+		return h.emit(out)
+	}
+
+	if len(projects) == 0 && len(links) == 0 {
+		fmt.Println("No projects found")
+		return nil
+	}
+
 	fmt.Printf("Found %d project(s):\n\n", len(projects)+len(links))
 	for _, proj := range projects {
-		asleep := waking && !stopped[proj.Name]
+		asleep := isAsleep(proj)
 		fmt.Printf("  %s (%s)\n", proj.Name, h.formatProjectStatus(proj.Status, asleep))
 		fmt.Printf("    Runtime: %s\n", proj.RuntimeName())
 		fmt.Printf("    Path: %s\n", proj.Path)
@@ -1548,6 +1584,13 @@ func (h *Handler) handleEnv(args []string) error {
 
 	switch args[0] {
 	case "list", "ls":
+		if h.json {
+			env := proj.Env
+			if env == nil {
+				env = map[string]string{}
+			}
+			return h.emit(envJSON{Project: proj.Name, Env: env})
+		}
 		if len(proj.Env) == 0 {
 			fmt.Println("No env vars set. Use 'ingot env set KEY=VALUE' to add one")
 			return nil
@@ -1711,9 +1754,72 @@ func (h *Handler) handleShell(args []string) error {
 	return h.projects.OpenShell(*userFlag)
 }
 
+// logsOptions are `ingot logs [container] [--no-follow] [--tail N]`.
+type logsOptions struct {
+	container string // "" for the current project's
+	follow    bool
+	tail      string // "" for all lines
+}
+
+// parseLogsArgs reads the logs flags. Following is the default; an agent
+// or script passes --no-follow to get the lines so far and an exit.
+func parseLogsArgs(args []string) (logsOptions, error) {
+	opts := logsOptions{follow: true}
+	tailGiven := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--no-follow":
+			opts.follow = false
+		case a == "-f" || a == "--follow":
+			opts.follow = true
+		case a == "--tail" || a == "-n":
+			if i+1 >= len(args) {
+				return opts, fmt.Errorf("%s needs a number of lines", a)
+			}
+			i++
+			opts.tail, tailGiven = args[i], true
+		case strings.HasPrefix(a, "--tail="):
+			opts.tail, tailGiven = strings.TrimPrefix(a, "--tail="), true
+		case strings.HasPrefix(a, "-"):
+			return opts, fmt.Errorf("unknown logs option %s. Use: ingot logs [container] [--no-follow] [--tail N]", a)
+		case opts.container == "":
+			opts.container = a
+		default:
+			return opts, fmt.Errorf("logs takes one container, got %s and %s", opts.container, a)
+		}
+	}
+	if tailGiven {
+		// Digits only (Atoi would also take "+5", which goes to docker as
+		// is), and some: an empty value (an unset $N) isn't "everything".
+		if opts.tail == "" || len(opts.tail) > 9 || strings.Trim(opts.tail, "0123456789") != "" {
+			return opts, fmt.Errorf("--tail needs a number of lines, got %q", opts.tail)
+		}
+	}
+	return opts, nil
+}
+
+// dockerArgs are the `docker logs` arguments for container.
+func (o logsOptions) dockerArgs(container string) []string {
+	args := []string{"logs"}
+	if o.follow {
+		args = append(args, "-f")
+	}
+	if o.tail != "" {
+		args = append(args, "--tail", o.tail)
+	}
+	return append(args, container)
+}
+
 // handleLogs shows container logs
 func (h *Handler) handleLogs(args []string) error {
-	if len(args) == 0 {
+	opts, err := parseLogsArgs(args)
+	if err != nil {
+		return err
+	}
+
+	container := opts.container
+	if container == "" {
 		// Show project logs
 		project, err := h.projects.GetCurrentProject()
 		if err != nil {
@@ -1723,22 +1829,15 @@ func (h *Handler) handleLogs(args []string) error {
 		if project.Status == "not initialized" {
 			return fmt.Errorf("project not initialized")
 		}
-
-		return h.docker.StreamOutput(
-			func(line string) { fmt.Println(line) },
-			"logs", "-f", project.Container,
-		)
-	}
-
-	// Show specific container logs
-	container := args[0]
-	if !strings.HasPrefix(container, "ingot_") {
+		container = project.Container
+	} else if !strings.HasPrefix(container, "ingot_") {
+		// Show specific container logs
 		container = "ingot_" + container
 	}
 
 	return h.docker.StreamOutput(
 		func(line string) { fmt.Println(line) },
-		"logs", "-f", container,
+		opts.dockerArgs(container)...,
 	)
 }
 
@@ -1885,6 +1984,9 @@ func (h *Handler) handleDatabaseList() error {
 	if err != nil {
 		return fmt.Errorf("failed to get databases: %w", err)
 	}
+	if h.json {
+		return h.emit(toDatabasesJSON(databases))
+	}
 
 	if len(databases) == 0 {
 		fmt.Println("No databases configured")
@@ -1919,6 +2021,9 @@ func (h *Handler) handleDatabaseList() error {
 // Helper methods for displaying information
 
 func (h *Handler) showVersion() error {
+	if h.json {
+		return h.emit(newVersionJSON())
+	}
 	fmt.Printf("Ingot v%s\n", config.Version)
 	return nil
 }
@@ -1929,6 +2034,9 @@ func (h *Handler) showHelp() error {
 }
 
 func (h *Handler) showStatus() error {
+	if h.json {
+		return h.emit(h.statusJSON())
+	}
 	fmt.Printf("Ingot v%s - System Status\n", config.Version)
 	fmt.Println(strings.Repeat("=", 50))
 
@@ -2097,7 +2205,8 @@ COMMANDS:
   Container Commands:
     exec <cmd>         Execute command in project container
     shell [--user=<u>] Open interactive shell in container
-    logs [container]   Show container logs
+    logs [container]   Show container logs; follows them unless --no-follow,
+                        and --tail N shows only the last N lines
 
   Global Services:
     global start       Start global services (DNS, Caddy, Mail)
@@ -2134,6 +2243,13 @@ COMMANDS:
     uninstall          Uninstall Ingot
     version            Show version information
     help               Show this help message
+
+OUTPUT:
+  --json               Print one JSON document instead of text, for scripts
+                        and agents: status, list, database list, share list,
+                        idle, env list, doctor and version. Other messages go
+                        to stderr. Example: ingot status --json
+  Colour is off when the output isn't a terminal or NO_COLOR is set.
 
 QUICK START:
   1. Go to your project folder

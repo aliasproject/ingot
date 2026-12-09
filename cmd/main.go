@@ -18,17 +18,21 @@ func main() {
 	// Initialize Docker client
 	dockerClient, err := docker.NewClient()
 	if err != nil {
-		fmt.Println("Error initializing Docker client:", err)
+		fmt.Fprintln(os.Stderr, "Error initializing Docker client:", err)
 		// Docker not available - show helpful message
 		if len(os.Args) > 1 && (os.Args[1] == "help" || os.Args[1] == "-h" || os.Args[1] == "--help") {
 			commands.ShowHelp()
 			return
 		}
 		// `doctor` is exactly the command someone reaches for when Docker
-		// is the problem, so it must still produce a report without it.
-		if len(os.Args) > 1 && os.Args[1] == "doctor" {
-			commands.DoctorWithoutDocker(err)
+		// is the problem, so it must still produce a report without it;
+		// `version` needs no Docker at all.
+		if cmd, asJSON := commands.NoDockerCommand(os.Args[1:]); cmd == "doctor" {
+			commands.DoctorWithoutDocker(err, asJSON)
 			os.Exit(1)
+		} else if cmd == "version" {
+			commands.PrintVersion(asJSON)
+			return
 		}
 		if errors.Is(err, docker.ErrPermissionDenied) {
 			fmt.Fprintf(os.Stderr, "Error: the Docker socket exists, but your user doesn't have permission to use it\n")
@@ -55,8 +59,24 @@ func main() {
 		return
 	}
 
-	// Check for first-time installation
-	if !cfg.IsInstalled() {
+	// Check for first-time installation. version and doctor never
+	// install anything, and --json output is only ever the JSON: neither
+	// runs the installer, whose banners would go to stdout.
+	noDocker, _ := commands.NoDockerCommand(os.Args[1:])
+	if !cfg.IsInstalled() && noDocker == "" && commands.WantsJSON(os.Args[1:]) {
+		// status reports "installed": false itself; anything else fails
+		// without touching stdout.
+		if len(os.Args) > 1 && (os.Args[1] == "status" || os.Args[1] == "--json" && len(os.Args) > 2 && os.Args[2] == "status") {
+			if err := handler.Execute(os.Args); err != nil {
+				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+				os.Exit(1)
+			}
+			return
+		}
+		fmt.Fprintln(os.Stderr, "Error: Ingot isn't set up yet. Run 'ingot install' first")
+		os.Exit(1)
+	}
+	if !cfg.IsInstalled() && noDocker == "" {
 		fmt.Println(utils.Colorize("[INGOT]", utils.ColorCyan) + " Welcome to Ingot! Installing for first-time use...")
 		installer := commands.NewInstaller(dockerClient, cfg, handler.GetServices(), handler.GetSSL())
 		if err := installer.Install(); err != nil {
