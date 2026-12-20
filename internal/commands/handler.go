@@ -2052,7 +2052,7 @@ func (h *Handler) handleDatabaseAdd(args []string) error {
 			return fmt.Errorf("unknown database type %q: use mysql or postgresql", args[0])
 		}
 	} else {
-		choice, err := utils.Choose("Select database type", []string{"MySQL", "PostgreSQL"}, "the type and version: ingot database add mysql 8.4")
+		choice, err := utils.Choose("Select database type", []string{"MySQL", "PostgreSQL"}, "the type and version: ingot database add mysql 9.7")
 		if err != nil {
 			return err
 		}

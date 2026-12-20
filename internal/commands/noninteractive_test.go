@@ -154,8 +154,8 @@ func TestDatabaseCommandsWithoutATerminal(t *testing.T) {
 	fake.SetInspect(mysql, `[{"Id":"m","Name":"/`+mysql+`","Config":{"Image":"mysql:8.0","Labels":{"ingot.service.type":"database","ingot.database.type":"mysql","ingot.database.version":"8.0","ingot.database.port":"3306"}},"State":{"Status":"running","Running":true}}]`)
 	fake.SetInspect(postgres, `[{"Id":"p","Name":"/`+postgres+`","Config":{"Image":"postgres:16","Labels":{"ingot.service.type":"database","ingot.database.type":"postgresql","ingot.database.version":"16","ingot.database.port":"5432"}},"State":{"Status":"running","Running":true}}]`)
 
-	wantNeedsAnswer(t, run(h, "database add"), "ingot database add mysql 8.4")
-	wantNeedsAnswer(t, run(h, "database add mysql"), "the version (8.4, 8.0): ingot database add mysql 8.4")
+	wantNeedsAnswer(t, run(h, "database add"), "ingot database add mysql 9.7")
+	wantNeedsAnswer(t, run(h, "database add mysql"), "the version (9.7, 8.4, 8.0): ingot database add mysql 9.7")
 	wantNeedsAnswer(t, run(h, "database remove"), "ingot database remove <mysql|postgresql>")
 	wantNeedsAnswer(t, run(h, "database remove mysql"), "--yes")
 	if err := run(h, "database remove mariadb --yes"); err == nil || !strings.Contains(err.Error(), "no database") {

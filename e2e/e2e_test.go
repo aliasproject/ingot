@@ -269,7 +269,7 @@ func TestEndToEnd(t *testing.T) {
 		// The first choices: MySQL, then its default version.
 		nowhere.ingotTTY("database add", "1\n1\n")
 		x.write("db.php", mysqlCheck)
-		e.contains(x.ingot("exec php /app/db.php %s", e.prefix+"mysql"), "MySQL 8.4 caching_sha2_password row-42")
+		e.contains(x.ingot("exec php /app/db.php %s", e.prefix+"mysql"), "MySQL 9.7 caching_sha2_password row-42")
 	})
 
 	e.step("global refresh and restart", func() {
