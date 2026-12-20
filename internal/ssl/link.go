@@ -41,10 +41,7 @@ type Link struct {
 
 // URL is the link's address.
 func (l *Link) URL() string {
-	if l.HTTPS {
-		return "https://" + l.Project + ".test"
-	}
-	return "http://" + l.Project + ".test"
+	return config.Get().SiteURL(l.Project, l.HTTPS)
 }
 
 var linkHeaderRe = regexp.MustCompile(`^# ingot link: port=(\d+) relay=(yes|no) https=(yes|no) path=(.*)$`)

@@ -2,7 +2,6 @@ package project
 
 import (
 	"bufio"
-	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -251,7 +250,7 @@ func defaultEnv(project *Project) map[string]string {
 		env["HOME"] = "/tmp"
 	}
 	if project.Runtime == RuntimeLaravelRust {
-		env["APP_URL"] = fmt.Sprintf("https://%s.test", project.Name)
+		env["APP_URL"] = config.Get().SiteURL(project.Name, true)
 	}
 	if len(env) == 0 {
 		return nil

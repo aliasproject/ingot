@@ -386,7 +386,7 @@ func (h *Handler) handleCertCommand(args []string) error {
 			return fmt.Errorf("failed to remove SSL certificate: %w", err)
 		}
 
-		fmt.Printf(utils.Colorize("[SUCCESS]", utils.ColorGreen)+" SSL certificate removed. Project now accessible via HTTP at: http://%s.test\n", proj.Name)
+		fmt.Printf(utils.Colorize("[SUCCESS]", utils.ColorGreen)+" SSL certificate removed. Project now accessible via HTTP at: %s\n", h.config.SiteURL(proj.Name, false))
 		return nil
 
 	default:

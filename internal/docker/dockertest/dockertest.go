@@ -19,6 +19,7 @@ import (
 //   - volume ls: the lines of $DIR/volumes; volume inspect finds those;
 //   - network inspect: not found;
 //   - image inspect with a Labels format: $DIR/image-label;
+//   - logs: $DIR/logs-<name> when there is one;
 //   - any command listed in $DIR/fail: an error;
 //   - run ... cat /state/<file> (docker.Client.ReadFileFromVolume): no such
 //     file, as from an empty volume;
@@ -36,6 +37,7 @@ if grep -qx "$1" "$dir/fail" 2>/dev/null; then echo "fake docker: $1 set to fail
 case "$1" in
   version) echo '{}' ;;
   ps) cat "$dir/ps" 2>/dev/null ;;
+  logs) for last; do :; done; cat "$dir/logs-$last" 2>/dev/null ;;
   volume)
     case "$2" in
       ls) cat "$dir/volumes" 2>/dev/null ;;
@@ -98,6 +100,9 @@ func (f *Fake) SetRunning(names ...string) { f.write("running", names) }
 // SetInspect sets what `docker inspect <name>` prints, for a container
 // that needs labels, an image or ports.
 func (f *Fake) SetInspect(name, json string) { f.write("inspect-"+name+".json", []string{json}) }
+
+// SetLogs sets what `docker logs <name>` prints.
+func (f *Fake) SetLogs(name, text string) { f.write("logs-"+name, []string{text}) }
 
 // FailCommands makes these docker commands (the first argument, such as
 // "compose") fail.

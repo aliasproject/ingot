@@ -1,8 +1,8 @@
-# gofmt, go vet, go build and go test on every pull request and every push
-# to main. On GitHub's hosted runners: the repo is public, and the org's
+# gofmt, go vet, go build and go test, and an end-to-end test, on every pull
+# request and every push to main. On GitHub's hosted runners: the repo is public, and the org's
 # self-hosted home runners take private repos only (Mike, 2026-12-08).
 #
-# No test may run Docker. Ingot's container and network names
+# In the first job, no test may run Docker. Ingot's container and network names
 # (ingot_internal, ingot_proxy, ingot_state) are fixed, so a test that ran
 # Docker on a machine with a real Ingot setup would touch it. So the test
 # step puts a docker stub first on PATH that fails every docker command (a
@@ -10,7 +10,8 @@
 # doesn't exist, and gives the tests an empty HOME. The stub can't cover the
 # idle package's SocketEngine, which dials the socket path it's given: its
 # tests must give it a temporary socket or a TCP listener, never
-# /var/run/docker.sock.
+# /var/run/docker.sock. The e2e job is the one place real Docker runs, under
+# INGOT_NAMESPACE and on its own ports.
 name: ci
 
 on:
@@ -25,7 +26,7 @@ concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# The job runs pull request code: its token reads only.
+# The jobs run pull request code: their token reads only.
 permissions:
   contents: read
 
@@ -75,3 +76,77 @@ jobs:
           home=$(mktemp -d -p "$RUNNER_TEMP")
           # RUNNER_TEMP is emptied after every job, so neither needs removing.
           HOME="$home" PATH="$stub:$PATH" DOCKER_HOST=unix:///nonexistent/docker.sock go test ./...
+
+  # Runs the real binary against the runner's own Docker engine, from a first
+  # start to the last remove (e2e/e2e_test.go). Hosted runners only, like the
+  # job above, and doubly so here: a home runner is a real machine. It never
+  # runs install, dns-setup or cert install, which change the machine.
+  e2e:
+    name: end to end
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      INGOT_NAMESPACE: ci
+      INGOT_HTTP_PORT: "8080"
+      INGOT_HTTPS_PORT: "8443"
+      INGOT_DNS_PORT: "15354"
+      INGOT_MAIL_SMTP_PORT: "11025"
+      INGOT_MAIL_UI_PORT: "18025"
+      INGOT_DATABASE_PORT: "13306"
+      # Built below: the test covers this commit's waker, not a release's.
+      INGOT_IDLE_IMAGE: ingot-idle:ci
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.mod
+
+      - name: Build ingot and the idle waker's image
+        run: |
+          go vet -tags e2e ./e2e
+          go build -o "$RUNNER_TEMP/ingot" ./cmd
+          docker build -t "$INGOT_IDLE_IMAGE" -f Dockerfile.idle .
+
+      # Stand-ins for a real Ingot setup, with the names it would have and a
+      # project named like the test's. The test fails if any of them changes.
+      - name: Stand in for a real Ingot setup
+        run: |
+          docker network create ingot_internal
+          docker volume create ingot_vhosts
+          for name in ingot_proxy ingot_idle ingot_project_x; do
+            docker run -d --name "$name" --network ingot_internal \
+              --label ingot.project.name=x busybox:1.37 sleep 1d
+          done
+
+      # Shorter than the job's limit, so a hang still gets its uploads.
+      - name: End-to-end test
+        timeout-minutes: 20
+        run: INGOT_E2E_BIN="$RUNNER_TEMP/ingot" go test -tags e2e -count=1 -timeout 18m -v ./e2e
+
+      - name: Collect what's needed to debug a failure
+        if: failure()
+        run: |
+          out="$RUNNER_TEMP/e2e-failure"
+          mkdir -p "$out"
+          docker ps -a > "$out/docker-ps.txt" 2>&1 || true
+          docker ps -a --format '{{.Names}}' --filter "name=^ingot-${INGOT_NAMESPACE}_" |
+            while read -r name; do
+              timeout 60 "$RUNNER_TEMP/ingot" logs "$name" --no-follow --tail 1000 \
+                > "$out/logs-$name.txt" 2>&1 < /dev/null || true
+            done
+          # Exits 1 when a check fails, as some always do without an install.
+          timeout 120 "$RUNNER_TEMP/ingot" doctor --json \
+            > "$out/doctor.json" 2> "$out/doctor-stderr.txt" || true
+
+      - name: Upload it
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-failure
+          path: ${{ runner.temp }}/e2e-failure
+          if-no-files-found: error
+          retention-days: 14
