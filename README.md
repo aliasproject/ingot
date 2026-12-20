@@ -202,10 +202,18 @@ remove` removes the container but keeps the volume: `ingot database add`
 with the same version uses the data again, and `docker volume rm` deletes it.
 
 Ingot runs one MySQL at a time, and each version has its own volume. To move
-a project from MySQL 8.0 to 8.4, dump its database, then run `ingot database
-remove mysql`, `ingot database add mysql 8.4` and import the dump. The 8.0
-data stays in its volume. The connection settings in `.env` stay the same:
-user `root`, an empty password and host `ingot_mysql`.
+a database named `shop` from MySQL 8.0 to 8.4:
+
+```
+docker exec ingot_mysql mysqldump -uroot --databases shop > shop.sql
+ingot database remove mysql         # Keeps the 8.0 data in its volume
+ingot database add mysql 8.4
+docker exec -i ingot_mysql mysql -uroot < shop.sql
+```
+
+MySQL 8.4 takes a little while to set itself up before it accepts the import.
+The connection settings in `.env` stay the same: user `root`, an empty
+password and host `ingot_mysql`.
 
 ### SSL
 

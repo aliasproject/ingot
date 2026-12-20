@@ -163,6 +163,30 @@ func TestDatabaseCommandsWithoutATerminal(t *testing.T) {
 	}
 }
 
+// Installing again must not offer another version of a database that's
+// already there: it would start on a new, empty volume.
+func TestInstallerSeesAnExistingDatabase(t *testing.T) {
+	h, fake, _ := closedStdin(t)
+	mysql := config.Name("mysql")
+	fake.SetContainers(mysql)
+	fake.SetInspect(mysql, `[{"Id":"m","Name":"/`+mysql+`","Config":{"Image":"mysql:8.0","Labels":{"ingot.service.type":"database","ingot.database.type":"mysql","ingot.database.version":"8.0","ingot.database.port":"3306"}},"State":{"Status":"running","Running":true}}]`)
+	// The config is shared by every test in the package.
+	forget := func() {
+		h.config.RemoveDatabase("mysql")
+		h.config.RemoveDatabase("postgresql")
+	}
+	forget()
+	t.Cleanup(forget)
+
+	i := NewInstaller(h.docker, h.config, h.services, h.ssl)
+	if got := i.databaseVersion("mysql"); got != "8.0" {
+		t.Errorf("databaseVersion(mysql) = %q, want 8.0", got)
+	}
+	if got := i.databaseVersion("postgresql"); got != "" {
+		t.Errorf("databaseVersion(postgresql) = %q, want none", got)
+	}
+}
+
 func TestUninstallWithoutATerminal(t *testing.T) {
 	h, fake, _ := closedStdin(t)
 	wantNeedsAnswer(t, run(h, "uninstall"), "--yes")
