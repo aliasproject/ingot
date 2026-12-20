@@ -14,3 +14,24 @@ func TestNormalizeShareDomain(t *testing.T) {
 		}
 	}
 }
+
+// The port is only in the address when Caddy isn't on the usual one.
+func TestSiteURL(t *testing.T) {
+	usual := &Config{HTTPPort: "80", HTTPSPort: "443"}
+	moved := &Config{HTTPPort: "8080", HTTPSPort: "8443"}
+	for _, c := range []struct {
+		cfg   *Config
+		https bool
+		want  string
+	}{
+		{&Config{}, true, "https://blog.test"},
+		{usual, true, "https://blog.test"},
+		{usual, false, "http://blog.test"},
+		{moved, true, "https://blog.test:8443"},
+		{moved, false, "http://blog.test:8080"},
+	} {
+		if got := c.cfg.SiteURL("blog", c.https); got != c.want {
+			t.Errorf("SiteURL(https=%v) on ports %q/%q = %q, want %q", c.https, c.cfg.HTTPPort, c.cfg.HTTPSPort, got, c.want)
+		}
+	}
+}

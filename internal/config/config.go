@@ -313,6 +313,22 @@ func (c *Config) Ports() HostPorts {
 	}
 }
 
+// SiteURL is a project's address: https://<project>.test, or http:// when
+// it has no certificate. It names the port when Caddy isn't on the usual one
+// (INGOT_HTTPS_PORT, INGOT_HTTP_PORT), or the address would open whatever
+// answers on 443: the real Ingot's site, for a run with INGOT_NAMESPACE.
+func (c *Config) SiteURL(project string, https bool) string {
+	scheme, port, usual := "http", c.Ports().HTTP, "80"
+	if https {
+		scheme, port, usual = "https", c.Ports().HTTPS, "443"
+	}
+	url := scheme + "://" + project + ".test"
+	if port != usual {
+		url += ":" + port
+	}
+	return url
+}
+
 // ValidatePorts reports a host port setting that isn't a port number, so a
 // typo fails before compose half-starts the services.
 func (c *Config) ValidatePorts() error {

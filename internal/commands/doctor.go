@@ -582,7 +582,7 @@ func (h *Handler) doctorProject(r *doctorReport, registryOK bool) {
 				"ingot cert repair")
 		}
 	} else {
-		r.fail("Caddy vhost missing (https://"+domain+" will hit the 'No project here' page)", "ingot cert repair")
+		r.fail("Caddy vhost missing ("+proj.URL+" will hit the 'No project here' page)", "ingot cert repair")
 	}
 
 	if h.ssl.CertificateExists(domain) {

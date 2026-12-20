@@ -214,7 +214,7 @@ func (m *Manager) GetCurrentProject() (*Project, error) {
 		ServerRoot:     serverRoot,
 		Status:         status,
 		Container:      container,
-		URL:            fmt.Sprintf("https://%s.test", name),
+		URL:            config.Get().SiteURL(name, true),
 		CreatedAt:      info.CreatedAt,
 		UpdatedAt:      info.StartedAt,
 		ImageType:      imageType,
@@ -799,7 +799,7 @@ func (m *Manager) List() ([]*Project, error) {
 			Port:       info.Labels[idle.PortLabel],
 			Status:     status,
 			Container:  containerName,
-			URL:        fmt.Sprintf("https://%s.test", name),
+			URL:        config.Get().SiteURL(name, true),
 			CreatedAt:  info.CreatedAt,
 			UpdatedAt:  info.StartedAt,
 		})
