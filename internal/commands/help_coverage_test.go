@@ -30,6 +30,10 @@ var testRunners = []string{"run", "ingot", "ingotTTY", "ingotExit"}
 
 // Every command `ingot help` lists is run by a unit test in this package or
 // by the end-to-end test (e2e), or is in untestedCommands with the reason.
+//
+// It reads the tests' source, so it knows that a test runs the command, not
+// how much the test checks (uninstall's only checks that it asks first). It
+// sees only what help lists: a new command has to be added there.
 func TestEveryHelpCommandHasATest(t *testing.T) {
 	listed := helpCommands(captureStdout(t, ShowHelp))
 	// Guards the parser: a change to help's layout mustn't empty the list.

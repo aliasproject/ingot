@@ -1,8 +1,8 @@
 //go:build e2e
 
-// Package e2e runs the real ingot binary against a real Docker engine, the
-// way a script or agent would: no terminal, no questions, state read from
-// --json. It creates everything in its own INGOT_NAMESPACE, on its own
+// The end-to-end test runs the real ingot binary against a real Docker
+// engine, the way a script or agent would: no terminal, no questions, state
+// read from --json. It creates everything in its own INGOT_NAMESPACE, on its own
 // ports, and checks that nothing outside it changed.
 //
 // It never runs install, dns-setup or cert install, which change the machine:
@@ -10,6 +10,7 @@
 //
 // CI runs it (the e2e job in .github/workflows/ci.yml, which shows the
 // settings it needs). The build tag keeps it out of `go test ./...`.
+
 package e2e
 
 import (
@@ -36,17 +37,6 @@ const (
 	commandTimeout = 5 * time.Minute // a first start pulls its image
 	pageTimeout    = time.Minute
 )
-
-// usualPorts are the settings that must move the run off the ports a real
-// Ingot uses.
-var usualPorts = map[string][]string{
-	"INGOT_HTTP_PORT":      {"80"},
-	"INGOT_HTTPS_PORT":     {"443"},
-	"INGOT_DNS_PORT":       {"5354"},
-	"INGOT_MAIL_SMTP_PORT": {"1025"},
-	"INGOT_MAIL_UI_PORT":   {"8025"},
-	"INGOT_DATABASE_PORT":  {"3306", "5432"},
-}
 
 func TestEndToEnd(t *testing.T) {
 	e := setup(t)
@@ -165,6 +155,8 @@ func TestEndToEnd(t *testing.T) {
 		x.ingot("cert repair")
 		x.serves("x on PHP 8.3")
 
+		// The address is written out: status --json still gives the https
+		// one here (ALI-3327).
 		x.ingot("cert remove")
 		e.serves("http://x.test:"+os.Getenv("INGOT_HTTP_PORT"), "x on PHP 8.3")
 		x.ingot("start")
@@ -338,28 +330,10 @@ type env struct {
 // it made (or, after a failure, leaves it to be looked at).
 func setup(t *testing.T) *env {
 	t.Helper()
-	namespace := os.Getenv("INGOT_NAMESPACE")
-	if namespace == "" {
-		t.Fatal("INGOT_NAMESPACE must be set: without it this would run on the real Ingot setup")
+	if err := checkSettings(os.Getenv); err != nil {
+		t.Fatal(err)
 	}
-	seen := map[string]string{}
-	for name, usual := range usualPorts {
-		port := os.Getenv(name)
-		if port == "" || slices.Contains(usual, port) {
-			t.Fatalf("%s must be set to a port the real Ingot doesn't use (not %s)", name, strings.Join(usual, " or "))
-		}
-		if other := seen[port]; other != "" {
-			t.Fatalf("%s and %s are both %s", name, other, port)
-		}
-		seen[port] = name
-	}
-	if os.Getenv("INGOT_IDLE_IMAGE") == "" {
-		t.Fatal("INGOT_IDLE_IMAGE must name an image built from Dockerfile.idle")
-	}
-	bin := os.Getenv("INGOT_E2E_BIN")
-	if !filepath.IsAbs(bin) {
-		t.Fatal("INGOT_E2E_BIN must be the absolute path of the ingot binary to test")
-	}
+	namespace, bin := os.Getenv("INGOT_NAMESPACE"), os.Getenv("INGOT_E2E_BIN")
 
 	e := &env{t: t, bin: bin, prefix: "ingot-" + namespace + "_", root: t.TempDir()}
 	if left := e.everything(); len(left) != 0 {

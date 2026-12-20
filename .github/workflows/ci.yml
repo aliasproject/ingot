@@ -84,7 +84,9 @@ jobs:
   e2e:
     name: end to end
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # More than the steps' own limits together. Reaching this one cancels the
+    # job, which would skip the uploads below.
+    timeout-minutes: 45
     env:
       INGOT_NAMESPACE: ci
       INGOT_HTTP_PORT: "8080"
@@ -106,6 +108,7 @@ jobs:
           cache-dependency-path: go.mod
 
       - name: Build ingot and the idle waker's image
+        timeout-minutes: 8
         run: |
           go vet -tags e2e ./e2e
           go build -o "$RUNNER_TEMP/ingot" ./cmd
@@ -114,6 +117,7 @@ jobs:
       # Stand-ins for a real Ingot setup, with the names it would have and a
       # project named like the test's. The test fails if any of them changes.
       - name: Stand in for a real Ingot setup
+        timeout-minutes: 3
         run: |
           docker network create ingot_internal
           docker volume create ingot_vhosts
@@ -122,13 +126,13 @@ jobs:
               --label ingot.project.name=x busybox:1.37 sleep 1d
           done
 
-      # Shorter than the job's limit, so a hang still gets its uploads.
       - name: End-to-end test
         timeout-minutes: 20
         run: INGOT_E2E_BIN="$RUNNER_TEMP/ingot" go test -tags e2e -count=1 -timeout 18m -v ./e2e
 
       - name: Collect what's needed to debug a failure
         if: failure()
+        timeout-minutes: 5
         run: |
           out="$RUNNER_TEMP/e2e-failure"
           mkdir -p "$out"
