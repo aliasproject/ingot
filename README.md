@@ -196,10 +196,16 @@ MySQL databases get an empty root password. PostgreSQL databases get user
 `ingot`, password `ingot`, database `ingot`. Both listen on localhost only.
 
 A database's data lives in a Docker volume named `ingot_<type>-<version>`
-(for example `ingot_mysql-8.0`). If its container is removed,
+(for example `ingot_mysql-8.4`). If its container is removed,
 `ingot global start` creates it again from that volume. `ingot database
 remove` removes the container but keeps the volume: `ingot database add`
 with the same version uses the data again, and `docker volume rm` deletes it.
+
+Ingot runs one MySQL at a time, and each version has its own volume. To move
+a project from MySQL 8.0 to 8.4, dump its database, then run `ingot database
+remove mysql`, `ingot database add mysql 8.4` and import the dump. The 8.0
+data stays in its volume. The connection settings in `.env` stay the same:
+user `root`, an empty password and host `ingot_mysql`.
 
 ### SSL
 
@@ -493,7 +499,7 @@ point `INGOT_IDLE_IMAGE` at it.
 ## Supported versions
 
 - **PHP:** 8.5, 8.4 (default), 8.3, 8.2, 8.1, 8.0, 7.4
-- **MySQL:** 8.0
+- **MySQL:** 8.4 (LTS, default), 8.0 (end of life since April 2026)
 - **PostgreSQL:** 17, 16, 15, 14, 13
 
 ## Building from source
