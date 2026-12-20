@@ -145,7 +145,7 @@ func (i *Installer) configureDatabase() error {
 	}
 	dbType := services.ParseDatabaseType(selected)
 	if version := i.databaseVersion(dbType); version != "" {
-		fmt.Printf("  Keeping the %s %s you already have. To use another version, see 'ingot database --help'\n", selected, version)
+		fmt.Printf("  Keeping the %s %s you already have. To use another version, run 'ingot database remove %s', then 'ingot database add %s <version>'\n", selected, version, dbType, dbType)
 		return nil
 	}
 	dbVersion, err := utils.Choose(fmt.Sprintf("Select %s version", selected), services.DatabaseVersions[dbType], "nothing: skip it, then run ingot database add <type> <version>")
