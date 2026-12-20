@@ -2,10 +2,19 @@ package e2e
 
 import (
 	"maps"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
 func TestCheckSettings(t *testing.T) {
+	binary := func(name, content string) string {
+		path := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
 	good := map[string]string{
 		"INGOT_NAMESPACE":      "ci",
 		"INGOT_HTTP_PORT":      "8080",
@@ -15,7 +24,7 @@ func TestCheckSettings(t *testing.T) {
 		"INGOT_MAIL_UI_PORT":   "18025",
 		"INGOT_DATABASE_PORT":  "13306",
 		"INGOT_IDLE_IMAGE":     "ingot-idle:ci",
-		"INGOT_E2E_BIN":        "/tmp/ingot",
+		"INGOT_E2E_BIN":        binary("ingot", "\x7fELF INGOT_NAMESPACE"),
 	}
 	check := func(env map[string]string) error {
 		return checkSettings(func(name string) string { return env[name] })
@@ -33,7 +42,7 @@ func TestCheckSettings(t *testing.T) {
 		"INGOT_MAIL_UI_PORT":   {"", "8025"},
 		"INGOT_DATABASE_PORT":  {"", "3306", "5432"},
 		"INGOT_IDLE_IMAGE":     {"", " "},
-		"INGOT_E2E_BIN":        {"", "ingot"},
+		"INGOT_E2E_BIN":        {"", "ingot", "/nonexistent/ingot", binary("old", "\x7fELF INGOT_HTTP_PORT")},
 	} {
 		for _, value := range values {
 			env := maps.Clone(good)

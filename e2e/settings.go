@@ -4,7 +4,9 @@
 package e2e
 
 import (
+	"bytes"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -51,8 +53,19 @@ func checkSettings(getenv func(string) string) error {
 	if strings.TrimSpace(getenv("INGOT_IDLE_IMAGE")) == "" {
 		return fmt.Errorf("INGOT_IDLE_IMAGE must name an image built from Dockerfile.idle")
 	}
-	if !filepath.IsAbs(getenv("INGOT_E2E_BIN")) {
+	bin := getenv("INGOT_E2E_BIN")
+	if !filepath.IsAbs(bin) {
 		return fmt.Errorf("INGOT_E2E_BIN must be the absolute path of the ingot binary to test")
+	}
+	// An ingot from before namespaces, such as an installed release, would
+	// ignore the settings above. Look inside rather than run it: on a machine
+	// that isn't set up, an old one may install itself.
+	code, err := os.ReadFile(bin)
+	if err != nil {
+		return fmt.Errorf("INGOT_E2E_BIN: %w", err)
+	}
+	if !bytes.Contains(code, []byte("INGOT_NAMESPACE")) {
+		return fmt.Errorf("INGOT_E2E_BIN: %s predates INGOT_NAMESPACE, so it would run on the real Ingot setup", bin)
 	}
 	return nil
 }
