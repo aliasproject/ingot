@@ -144,6 +144,10 @@ func (i *Installer) configureDatabase() error {
 		return err
 	}
 	dbType := services.ParseDatabaseType(selected)
+	if version := i.databaseVersion(dbType); version != "" {
+		fmt.Printf("  Keeping the %s %s you already have. To use another version, run 'ingot database remove %s', then 'ingot database add %s <version>'\n", selected, version, dbType, dbType)
+		return nil
+	}
 	dbVersion, err := utils.Choose(fmt.Sprintf("Select %s version", selected), services.DatabaseVersions[dbType], "nothing: skip it, then run ingot database add <type> <version>")
 	if err != nil {
 		return err
@@ -162,6 +166,16 @@ func (i *Installer) configureDatabase() error {
 
 	fmt.Printf("  "+utils.Colorize("[RUNNING]", utils.ColorGreen)+" Configured %s %s as '%s' database\n", selected, dbVersion, dbType)
 	return nil
+}
+
+// databaseVersion returns the version of a database Docker already has, or
+// "". A repeated install must keep it: configuring another version would
+// replace its container with one on a new, empty volume.
+func (i *Installer) databaseVersion(dbType string) string {
+	if _, err := i.services.GetDatabases(); err != nil { // reads them from Docker into the config
+		return ""
+	}
+	return i.config.GetDatabases()[dbType].Version
 }
 
 // installBinary installs the ingot binary

@@ -154,11 +154,36 @@ func TestDatabaseCommandsWithoutATerminal(t *testing.T) {
 	fake.SetInspect(mysql, `[{"Id":"m","Name":"/`+mysql+`","Config":{"Image":"mysql:8.0","Labels":{"ingot.service.type":"database","ingot.database.type":"mysql","ingot.database.version":"8.0","ingot.database.port":"3306"}},"State":{"Status":"running","Running":true}}]`)
 	fake.SetInspect(postgres, `[{"Id":"p","Name":"/`+postgres+`","Config":{"Image":"postgres:16","Labels":{"ingot.service.type":"database","ingot.database.type":"postgresql","ingot.database.version":"16","ingot.database.port":"5432"}},"State":{"Status":"running","Running":true}}]`)
 
-	wantNeedsAnswer(t, run(h, "database add"), "ingot database add mysql 8.0")
+	wantNeedsAnswer(t, run(h, "database add"), "ingot database add mysql 9.7")
+	wantNeedsAnswer(t, run(h, "database add mysql"), "the version (9.7, 8.4, 8.0): ingot database add mysql 9.7")
 	wantNeedsAnswer(t, run(h, "database remove"), "ingot database remove <mysql|postgresql>")
 	wantNeedsAnswer(t, run(h, "database remove mysql"), "--yes")
 	if err := run(h, "database remove mariadb --yes"); err == nil || !strings.Contains(err.Error(), "no database") {
 		t.Errorf("removing a database that isn't there: %v", err)
+	}
+}
+
+// Installing again must not offer another version of a database that's
+// already there: it would start on a new, empty volume.
+func TestInstallerSeesAnExistingDatabase(t *testing.T) {
+	h, fake, _ := closedStdin(t)
+	mysql := config.Name("mysql")
+	fake.SetContainers(mysql)
+	fake.SetInspect(mysql, `[{"Id":"m","Name":"/`+mysql+`","Config":{"Image":"mysql:8.0","Labels":{"ingot.service.type":"database","ingot.database.type":"mysql","ingot.database.version":"8.0","ingot.database.port":"3306"}},"State":{"Status":"running","Running":true}}]`)
+	// The config is shared by every test in the package.
+	forget := func() {
+		h.config.RemoveDatabase("mysql")
+		h.config.RemoveDatabase("postgresql")
+	}
+	forget()
+	t.Cleanup(forget)
+
+	i := NewInstaller(h.docker, h.config, h.services, h.ssl)
+	if got := i.databaseVersion("mysql"); got != "8.0" {
+		t.Errorf("databaseVersion(mysql) = %q, want 8.0", got)
+	}
+	if got := i.databaseVersion("postgresql"); got != "" {
+		t.Errorf("databaseVersion(postgresql) = %q, want none", got)
 	}
 }
 

@@ -2057,7 +2057,7 @@ func (h *Handler) handleDatabaseAdd(args []string) error {
 			return fmt.Errorf("unknown database type %q: use mysql or postgresql", args[0])
 		}
 	} else {
-		choice, err := utils.Choose("Select database type", []string{"MySQL", "PostgreSQL"}, "the type and version: ingot database add mysql 8.0")
+		choice, err := utils.Choose("Select database type", []string{"MySQL", "PostgreSQL"}, "the type and version: ingot database add mysql 9.7")
 		if err != nil {
 			return err
 		}
@@ -2076,7 +2076,7 @@ func (h *Handler) handleDatabaseAdd(args []string) error {
 		}
 	} else {
 		var err error
-		if version, err = utils.Choose(fmt.Sprintf("Select %s version", selected), versions, fmt.Sprintf("the version: ingot database add %s <version>", dbType)); err != nil {
+		if version, err = utils.Choose(fmt.Sprintf("Select %s version", selected), versions, fmt.Sprintf("the version (%s): ingot database add %s %s", strings.Join(versions, ", "), dbType, versions[0])); err != nil {
 			return err
 		}
 	}

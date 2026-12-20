@@ -32,11 +32,14 @@ const (
 )
 
 // DatabaseVersions lists the versions `ingot database add` offers for each
-// type, newest first. PostgreSQL 18 isn't here: its
-// image keeps data under /var/lib/postgresql/18 and refuses the
-// /var/lib/postgresql/data mount generateComposeConfig gives it.
+// type, newest first. MySQL gets its long-term (LTS) releases only, not the
+// quarterly ones (26.x), which lose support after about three months. 8.0
+// reached end of life in April 2026 and stays for projects whose production
+// still runs it. PostgreSQL 18 isn't here: its image keeps data under
+// /var/lib/postgresql/18 and refuses the /var/lib/postgresql/data mount
+// generateComposeConfig gives it.
 var DatabaseVersions = map[string][]string{
-	"mysql":      {"8.0"},
+	"mysql":      {"9.7", "8.4", "8.0"},
 	"postgresql": {"17", "16", "15", "14", "13"},
 }
 

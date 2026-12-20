@@ -196,10 +196,29 @@ MySQL databases get an empty root password. PostgreSQL databases get user
 `ingot`, password `ingot`, database `ingot`. Both listen on localhost only.
 
 A database's data lives in a Docker volume named `ingot_<type>-<version>`
-(for example `ingot_mysql-8.0`). If its container is removed,
+(for example `ingot_mysql-9.7`). If its container is removed,
 `ingot global start` creates it again from that volume. `ingot database
 remove` removes the container but keeps the volume: `ingot database add`
 with the same version uses the data again, and `docker volume rm` deletes it.
+
+Ingot runs one MySQL at a time, and each version has its own volume. To move
+a database named `shop` from MySQL 8.0 to 9.7:
+
+```
+docker exec ingot_mysql mysqldump -uroot --databases shop > shop.sql
+ingot database remove mysql         # Keeps the 8.0 data in its volume
+ingot database add mysql 9.7
+docker exec -i ingot_mysql mysql -h127.0.0.1 -uroot < shop.sql
+```
+
+MySQL 9.7 takes a little while to set itself up. If the import can't connect,
+wait a moment and run it again.
+The connection settings in `.env` stay the same: user `root`, an empty
+password and host `ingot_mysql`.
+
+An app whose driver can only use `mysql_native_password` (Node's original
+`mysql` package, for example) needs MySQL 8.0 and a user created with that
+login. It's off in Ingot's 8.4 and gone from 9.7.
 
 ### SSL
 
@@ -493,7 +512,7 @@ point `INGOT_IDLE_IMAGE` at it.
 ## Supported versions
 
 - **PHP:** 8.5, 8.4 (default), 8.3, 8.2, 8.1, 8.0, 7.4
-- **MySQL:** 8.0
+- **MySQL:** 9.7 (LTS, default), 8.4 (LTS), 8.0 (end of life since April 2026)
 - **PostgreSQL:** 17, 16, 15, 14, 13
 
 ## Building from source

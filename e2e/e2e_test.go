@@ -38,6 +38,29 @@ const (
 	pageTimeout    = time.Minute
 )
 
+// mysqlCheck signs in to the MySQL host it's given as Laravel and WordPress
+// do with Ingot's settings (root, empty password), then creates, fills and
+// reads a table. It prints the server's version, how root signs in and the
+// row. MySQL takes a while to set itself up on its first start.
+const mysqlCheck = `<?php
+for ($i = 0; ; $i++) {
+    try {
+        $db = new PDO("mysql:host=$argv[1]", "root", "", [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        break;
+    } catch (PDOException $e) {
+        if ($i == 60) throw $e;
+        sleep(1);
+    }
+}
+$db->exec("CREATE DATABASE app");
+$db->exec("CREATE TABLE app.t (id INT PRIMARY KEY, name VARCHAR(20))");
+$db->exec("INSERT INTO app.t VALUES (42, 'row-42')");
+$plugin = $db->query("SELECT plugin FROM mysql.user WHERE user = 'root' AND host = '%'")->fetchColumn();
+$name = $db->query("SELECT name FROM app.t")->fetchColumn();
+$version = implode(".", array_slice(explode(".", $db->query("SELECT VERSION()")->fetchColumn()), 0, 2));
+echo "MySQL $version $plugin $name\n";
+`
+
 func TestEndToEnd(t *testing.T) {
 	e := setup(t)
 
@@ -248,10 +271,17 @@ func TestEndToEnd(t *testing.T) {
 		x.serves("x on PHP 8.3")
 	})
 
+	e.step("add MySQL from the menus and use it from PHP", func() {
+		// The first choices: MySQL, then its default version.
+		nowhere.ingotTTY("database add", "1\n1\n")
+		x.write("db.php", mysqlCheck)
+		e.contains(x.ingot("exec php /app/db.php %s", e.prefix+"mysql"), "MySQL 9.7 caching_sha2_password row-42")
+	})
+
 	e.step("global refresh and restart", func() {
 		nowhere.ingot("global refresh")
 		nowhere.ingot("global restart")
-		e.servicesRun(nowhere.status(), "postgresql")
+		e.servicesRun(nowhere.status(), "mysql", "postgresql")
 		x.serves("x on PHP 8.3")
 	})
 
@@ -276,6 +306,7 @@ func TestEndToEnd(t *testing.T) {
 
 	e.step("remove everything", func() {
 		nowhere.ingot("database remove postgresql --yes")
+		nowhere.ingot("database remove mysql --yes")
 		if dbs := decode[databases](e, nowhere.ingot("database list --json")).Databases; len(dbs) != 0 {
 			t.Errorf("database list --json after removing it = %+v", dbs)
 		}
