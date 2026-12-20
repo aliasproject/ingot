@@ -208,10 +208,11 @@ a database named `shop` from MySQL 8.0 to 9.7:
 docker exec ingot_mysql mysqldump -uroot --databases shop > shop.sql
 ingot database remove mysql         # Keeps the 8.0 data in its volume
 ingot database add mysql 9.7
-docker exec -i ingot_mysql mysql -uroot < shop.sql
+docker exec -i ingot_mysql mysql -h127.0.0.1 -uroot < shop.sql
 ```
 
-MySQL 9.7 takes a little while to set itself up before it accepts the import.
+MySQL 9.7 takes a little while to set itself up. If the import can't connect,
+wait a moment and run it again.
 The connection settings in `.env` stay the same: user `root`, an empty
 password and host `ingot_mysql`.
 
