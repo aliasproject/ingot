@@ -212,9 +212,7 @@ func TestEndToEnd(t *testing.T) {
 
 	e.step("pause and resume", func() {
 		nowhere.ingot("pause")
-		if up := e.owned("ps"); len(up) != 0 {
-			t.Errorf("still running after pause: %v", up)
-		}
+		e.nothingRuns()
 		nowhere.ingot("resume")
 		e.servicesRun(nowhere.status())
 		x.project("running")
@@ -291,9 +289,7 @@ func TestEndToEnd(t *testing.T) {
 
 	e.step("global stop", func() {
 		nowhere.ingot("global stop")
-		if up := e.owned("ps"); len(up) != 0 {
-			t.Errorf("still running after global stop: %v", up)
-		}
+		e.nothingRuns()
 	})
 }
 
@@ -526,6 +522,18 @@ func (e *env) servicesRun(st status, databases ...string) {
 	if !slices.Equal(names, want) {
 		e.t.Errorf("status --json services = %v, want %v", names, want)
 	}
+}
+
+// nothingRuns waits for docker ps to list none of the namespace's
+// containers: it can still show one for a moment after docker stop returns.
+func (e *env) nothingRuns() {
+	e.t.Helper()
+	e.eventually("every container has stopped", func() error {
+		if up := e.owned("ps"); len(up) != 0 {
+			return fmt.Errorf("still running: %v", up)
+		}
+		return nil
+	})
 }
 
 func (e *env) list() list {
