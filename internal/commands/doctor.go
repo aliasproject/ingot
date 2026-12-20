@@ -568,6 +568,9 @@ func (h *Handler) doctorProject(r *doctorReport, registryOK bool) {
 	domain := proj.Name + ".test"
 	if vhost, err := h.docker.ReadFileFromVolume(config.VhostsVolume(), proj.Name+".caddyfile"); err == nil {
 		r.ok("Caddy vhost %s.caddyfile present", proj.Name)
+		if ssl.IsHTTPOnlyVhost(vhost) {
+			proj.URL = h.config.SiteURL(proj.Name, false)
+		}
 		switch {
 		case strings.Contains(vhost, "import ingot_stopped"):
 			r.info("Stopped with 'ingot stop': visits won't start it until 'ingot start'")
@@ -652,7 +655,7 @@ func probeHTTPS(url string) (int, error) {
 }
 
 // dialSystem dials addr with its host resolved by lookupSystem, so the
-// HTTPS probe reaches https://<project>.test the same way a browser would.
+// doctor's probe reaches a project's address the same way a browser would.
 func dialSystem(ctx context.Context, network, addr string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {

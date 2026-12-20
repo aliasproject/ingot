@@ -267,33 +267,16 @@ func (m *Manager) RemoveProjectVhost(projectName string) error {
 func (m *Manager) updateVhostToHTTP(projectName string) error {
 	// Keep an `ingot stop`: removing the certificate shouldn't make a visit
 	// start the project again.
-	ending := wakeImport
-	if current, err := m.docker.ReadFileFromVolume(config.VhostsVolume(), projectName+".caddyfile"); err == nil &&
-		strings.Contains(current, stoppedImport+projectName) {
-		ending = stoppedImport
-	}
+	current, err := m.docker.ReadFileFromVolume(config.VhostsVolume(), projectName+".caddyfile")
+	stopped := err == nil && strings.Contains(current, stoppedImport+projectName)
 
-	// Create HTTP-only vhost configuration - no tls directive, so Caddy serves
-	// this site block in plaintext instead of attempting automatic HTTPS (which
-	// can't work for .test domains anyway; see createCaddyVhost).
 	up, err := m.ProjectUpstream(projectName)
 	if err != nil {
 		return err
 	}
 
-	httpVhostConfig := fmt.Sprintf(`http://%s.test {
-    reverse_proxy %s {
-        header_up Host {host}
-        header_up X-Real-IP {remote}
-        header_up X-Forwarded-For {remote}
-        header_up X-Forwarded-Proto {scheme}%s
-    }
-    `+ending+`%s
-}
-`, projectName, up.ContainerName(projectName)+":"+up.Port, Empty500Block(projectName, up.App), projectName)
-
 	// Write HTTP vhost configuration to volume
-	if err := m.docker.WriteFileToVolume(config.VhostsVolume(), projectName+".caddyfile", []byte(httpVhostConfig)); err != nil {
+	if err := m.docker.WriteFileToVolume(config.VhostsVolume(), projectName+".caddyfile", []byte(httpVhost(projectName, up, stopped))); err != nil {
 		return fmt.Errorf("failed to write HTTP vhost configuration: %w", err)
 	}
 
@@ -662,6 +645,27 @@ func caddyVhost(projectName, domain string, up Upstream, stopped bool) string {
 `, domain, domain, domain, up.ContainerName(projectName)+":"+up.Port, Empty500Block(projectName, up.App), projectName)
 }
 
+// httpVhost renders the HTTP-only site block updateVhostToHTTP writes: no tls
+// directive, so Caddy serves it in plaintext instead of attempting automatic
+// HTTPS (which can't work for .test domains anyway; see createCaddyVhost).
+func httpVhost(projectName string, up Upstream, stopped bool) string {
+	ending := wakeImport
+	if stopped {
+		ending = stoppedImport
+	}
+
+	return fmt.Sprintf(`http://%s.test {
+    reverse_proxy %s {
+        header_up Host {host}
+        header_up X-Real-IP {remote}
+        header_up X-Forwarded-For {remote}
+        header_up X-Forwarded-Proto {scheme}%s
+    }
+    `+ending+`%s
+}
+`, projectName, up.ContainerName(projectName)+":"+up.Port, Empty500Block(projectName, up.App), projectName)
+}
+
 // Each project vhost ends with exactly one of these lines; see the
 // ingot_wake and ingot_stopped snippets in services.baseCaddyfile.
 const (
@@ -832,6 +836,42 @@ func (m *Manager) StoppedProjects() (map[string]bool, error) {
 		}
 	}
 	return stopped, nil
+}
+
+// HTTPOnlyProjects returns the projects served over plain HTTP since `ingot
+// cert remove`, read from every vhost with one throwaway container. Links
+// aren't in it: each records its own (Link.HTTPS).
+func (m *Manager) HTTPOnlyProjects() (map[string]bool, error) {
+	output, err := m.docker.RunWithOutput("run", "--rm", "-v", config.VhostsVolume()+":/vhosts:ro", "alpine:latest",
+		"sh", "-c", `cd /vhosts && for f in *.caddyfile; do [ -f "$f" ] && printf '%s\t%s\n' "$f" "$(head -n 1 "$f")"; done; true`)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read which projects are served over HTTP: %w", err)
+	}
+	return parseHTTPOnly(output), nil
+}
+
+// parseHTTPOnly reads HTTPOnlyProjects' "<file>\t<first line>" output.
+// Other lines (docker's own pull messages) are skipped. A share's vhost is
+// always http://, as its tunnel speaks HTTP to Caddy, and isn't the
+// project's own.
+func parseHTTPOnly(output string) map[string]bool {
+	httpOnly := make(map[string]bool)
+	for _, line := range strings.Split(output, "\n") {
+		file, first, ok := strings.Cut(line, "\t")
+		if !ok || !strings.HasSuffix(file, ".caddyfile") || strings.HasSuffix(file, ".share.caddyfile") || strings.HasSuffix(file, LinkVhostSuffix) {
+			continue
+		}
+		if IsHTTPOnlyVhost(first) {
+			httpOnly[strings.TrimSuffix(file, ".caddyfile")] = true
+		}
+	}
+	return httpOnly
+}
+
+// IsHTTPOnlyVhost reports whether a project's vhost (or its first line) is
+// the plain HTTP one (httpVhost).
+func IsHTTPOnlyVhost(vhost string) bool {
+	return strings.HasPrefix(vhost, "http://")
 }
 
 // reloadCaddy uses --force because Caddy skips a reload whose config text

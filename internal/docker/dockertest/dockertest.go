@@ -25,6 +25,7 @@ import (
 //     file, as from an empty volume;
 //   - inspect: $DIR/inspect-<name>.json when there is one, else a container in $DIR/ps, running when also in $DIR/running,
 //     else "No such object", as for a missing container;
+//   - run with $DIR/run-match among its arguments: $DIR/run-output;
 //   - anything else: success with no output.
 const script = `#!/bin/sh
 dir=$(dirname "$0")
@@ -50,6 +51,10 @@ case "$1" in
       *) echo sha256:fake ;;
     esac ;;
   run)
+    if [ -f "$dir/run-match" ]; then
+      match=$(cat "$dir/run-match")
+      case "$*" in *"$match"*) cat "$dir/run-output"; exit 0 ;; esac
+    fi
     # Volumes start empty: reading a file from one finds nothing.
     case "$*" in *" cat /state/"*) echo "cat: can't open: No such file or directory" >&2; exit 1 ;; esac ;;
   inspect)
@@ -100,6 +105,13 @@ func (f *Fake) SetRunning(names ...string) { f.write("running", names) }
 // SetInspect sets what `docker inspect <name>` prints, for a container
 // that needs labels, an image or ports.
 func (f *Fake) SetInspect(name, json string) { f.write("inspect-"+name+".json", []string{json}) }
+
+// SetRunOutput sets what `docker run` prints when its arguments contain
+// match, such as part of a script run in a throwaway container.
+func (f *Fake) SetRunOutput(match, output string) {
+	f.write("run-match", []string{match})
+	f.write("run-output", []string{output})
+}
 
 // SetLogs sets what `docker logs <name>` prints.
 func (f *Fake) SetLogs(name, text string) { f.write("logs-"+name, []string{text}) }
