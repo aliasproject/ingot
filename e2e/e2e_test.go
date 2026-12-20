@@ -155,10 +155,16 @@ func TestEndToEnd(t *testing.T) {
 		x.ingot("cert repair")
 		x.serves("x on PHP 8.3")
 
-		// The address is written out: status --json still gives the https
-		// one here (ALI-3327).
 		x.ingot("cert remove")
-		e.serves("http://x.test:"+os.Getenv("INGOT_HTTP_PORT"), "x on PHP 8.3")
+		plain := "http://x.test:" + os.Getenv("INGOT_HTTP_PORT")
+		if got := x.project("running").URL; got != plain {
+			t.Errorf("status --json url after cert remove = %q, want %q", got, plain)
+		}
+		if l := e.list(); len(l.Projects) != 1 || l.Projects[0].URL != plain {
+			t.Errorf("list --json after cert remove = %+v, want x at %s", l, plain)
+		}
+		x.serves("x on PHP 8.3")
+		e.contains(x.ingotExit(1, "doctor --json"), plain)
 		x.ingot("start")
 		x.serves("x on PHP 8.3")
 	})

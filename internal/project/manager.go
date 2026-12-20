@@ -46,9 +46,12 @@ type Project struct {
 	ServerRoot string
 	Status     string
 	Container  string
-	URL        string
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	// URL is the https address. A project may be served over HTTP only
+	// (`ingot cert remove`), which its vhost records, not its container:
+	// commands.Handler.setAddresses corrects it before it's shown.
+	URL       string
+	CreatedAt time.Time
+	UpdatedAt time.Time
 
 	// Image selection - mirrors production Alios's container_config vocabulary
 	// (image_type/custom_image_source/etc, see app/Actions/Site/CreateApplication.php

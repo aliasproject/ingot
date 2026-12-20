@@ -568,6 +568,9 @@ func (h *Handler) doctorProject(r *doctorReport, registryOK bool) {
 	domain := proj.Name + ".test"
 	if vhost, err := h.docker.ReadFileFromVolume(config.VhostsVolume(), proj.Name+".caddyfile"); err == nil {
 		r.ok("Caddy vhost %s.caddyfile present", proj.Name)
+		if ssl.IsHTTPOnlyVhost(vhost) {
+			proj.URL = h.config.SiteURL(proj.Name, false)
+		}
 		switch {
 		case strings.Contains(vhost, "import ingot_stopped"):
 			r.info("Stopped with 'ingot stop': visits won't start it until 'ingot start'")

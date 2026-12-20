@@ -1017,6 +1017,10 @@ func (h *Handler) handleStart(args ...string) error {
 
 	// Only show success message if we have valid project info
 	if project.Status == "running" && project.URL != "" {
+		// With SSL on, the vhost just written is the https one.
+		if !h.config.EnableSSL {
+			h.setAddressesOrWarn(project)
+		}
 		fmt.Printf(utils.Colorize("[SUCCESS]", utils.ColorGreen)+" Project started successfully with %s\n", project.RuntimeName())
 		fmt.Printf(utils.Colorize("[WEB]", utils.ColorBlue)+" Access your project at: %s\n", project.URL)
 		return h.showProjectStatus(project)
@@ -1541,6 +1545,7 @@ func (h *Handler) handleList() error {
 	if err != nil {
 		return fmt.Errorf("failed to list projects: %w", err)
 	}
+	h.setAddressesOrWarn(projects...)
 	links, err := h.ssl.ListLinks()
 	if err != nil {
 		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: Couldn't read linked projects: %v\n", err)
@@ -2219,6 +2224,33 @@ func (h *Handler) showHelp() error {
 	return nil
 }
 
+// setAddresses gives each project that's served over HTTP only (`ingot cert
+// remove`) its http:// address. It costs one throwaway container however
+// many projects there are, so only commands that show or use the address
+// call it. On an error the projects keep their https addresses.
+func (h *Handler) setAddresses(projects ...*project.Project) error {
+	if len(projects) == 0 {
+		return nil
+	}
+	httpOnly, err := h.ssl.HTTPOnlyProjects()
+	if err != nil {
+		return err
+	}
+	for _, p := range projects {
+		if httpOnly[p.Name] {
+			p.URL = h.config.SiteURL(p.Name, false)
+		}
+	}
+	return nil
+}
+
+// setAddressesOrWarn is setAddresses for text output.
+func (h *Handler) setAddressesOrWarn(projects ...*project.Project) {
+	if err := h.setAddresses(projects...); err != nil {
+		fmt.Printf(utils.Colorize("[WARNING]", utils.ColorYellow)+" Warning: The address may be wrong: %v\n", err)
+	}
+}
+
 func (h *Handler) showStatus() error {
 	if h.json {
 		return h.emit(h.statusJSON())
@@ -2263,6 +2295,7 @@ func (h *Handler) showStatus() error {
 		asleep := h.projectAsleep(project.Name, project.Status)
 		fmt.Printf("  Status: %s\n", h.formatProjectStatus(project.Status, asleep))
 		if project.Status == "running" || asleep {
+			h.setAddressesOrWarn(project)
 			fmt.Printf("  URL: %s\n", project.URL)
 		}
 		fmt.Printf("  Idle: %s\n", h.describeIdle(project.Idle))
@@ -2296,7 +2329,8 @@ func (h *Handler) showProjectStatus(project *project.Project) error {
 	fmt.Printf("Status: %s\n", utils.FormatStatus(status.State))
 
 	if status.State == "running" {
-		fmt.Printf("URL: %s\n", status.URL)
+		h.setAddressesOrWarn(project)
+		fmt.Printf("URL: %s\n", project.URL)
 		if status.Uptime != "" {
 			fmt.Printf("Uptime: %s\n", status.Uptime)
 		}

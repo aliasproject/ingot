@@ -308,6 +308,9 @@ func (h *Handler) statusJSON() statusJSON {
 		}
 	}
 	if err == nil && proj.Status != "not initialized" {
+		if err := h.setAddresses(proj); err != nil {
+			out.Warnings = append(out.Warnings, "project url: "+err.Error())
+		}
 		pj := toProjectJSON(proj, h.projectAsleep(proj.Name, proj.Status))
 		pj.Idle = h.describeIdle(proj.Idle)
 		if proj.ChoosesMount() {
