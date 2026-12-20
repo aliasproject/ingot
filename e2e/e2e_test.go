@@ -58,7 +58,9 @@ func TestEndToEnd(t *testing.T) {
 	})
 	server := e.folder("server", map[string]string{
 		"package.json": "{}",
-		"Dockerfile": "FROM busybox:1.37\nWORKDIR /www\nCOPY index.html .\n" +
+		// httpd ignores SIGTERM as PID 1, so each recreate would wait out
+		// docker stop's ten seconds.
+		"Dockerfile": "FROM busybox:1.37\nSTOPSIGNAL SIGKILL\nWORKDIR /www\nCOPY index.html .\n" +
 			"CMD exec httpd -f -p $PORT -h .\n",
 		"index.html": "api as built",
 	})
@@ -75,7 +77,7 @@ func TestEndToEnd(t *testing.T) {
 	e.step("global start", func() {
 		nowhere.ingot("global start")
 		st := nowhere.status()
-		e.servicesAre(st, "running")
+		e.servicesRun(st)
 		if st.Project != nil {
 			t.Errorf("an empty folder has a project: %+v", st.Project)
 		}
@@ -222,7 +224,7 @@ func TestEndToEnd(t *testing.T) {
 			t.Errorf("still running after pause: %v", up)
 		}
 		nowhere.ingot("resume")
-		e.servicesAre(nowhere.status(), "running")
+		e.servicesRun(nowhere.status())
 		x.project("running")
 		x.serves("x on PHP 8.3")
 		server.serves("api rebuilt")
@@ -253,7 +255,7 @@ func TestEndToEnd(t *testing.T) {
 	e.step("global refresh and restart", func() {
 		nowhere.ingot("global refresh")
 		nowhere.ingot("global restart")
-		e.servicesAre(nowhere.status(), "running")
+		e.servicesRun(nowhere.status(), "postgresql")
 		x.serves("x on PHP 8.3")
 	})
 
@@ -533,15 +535,22 @@ func (e *env) contains(out, want string) {
 	}
 }
 
-func (e *env) servicesAre(st status, want string) {
+// servicesRun checks the global services, and any databases named, are the
+// ones status --json lists, all running.
+func (e *env) servicesRun(st status, databases ...string) {
 	e.t.Helper()
-	if len(st.Services) != 4 {
-		e.t.Errorf("status --json services = %+v, want dns, caddy, mail and idle", st.Services)
-	}
+	var names []string
 	for _, s := range st.Services {
-		if s.Status != want {
-			e.t.Errorf("service %s is %s, want %s", s.Name, s.Status, want)
+		names = append(names, s.Name)
+		if s.Status != "running" {
+			e.t.Errorf("service %s is %s, want running", s.Name, s.Status)
 		}
+	}
+	want := append([]string{"caddy", "dns", "idle", "mail"}, databases...)
+	slices.Sort(names)
+	slices.Sort(want)
+	if !slices.Equal(names, want) {
+		e.t.Errorf("status --json services = %v, want %v", names, want)
 	}
 }
 
