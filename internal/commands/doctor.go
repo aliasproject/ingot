@@ -655,7 +655,7 @@ func probeHTTPS(url string) (int, error) {
 }
 
 // dialSystem dials addr with its host resolved by lookupSystem, so the
-// HTTPS probe reaches https://<project>.test the same way a browser would.
+// doctor's probe reaches a project's address the same way a browser would.
 func dialSystem(ctx context.Context, network, addr string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
