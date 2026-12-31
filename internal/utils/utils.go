@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -314,7 +315,7 @@ func setupTestDomainResolverLinux() error {
 // setupDnsmasq configures dnsmasq for .test domains
 func setupDnsmasq() error {
 	// Create dnsmasq.d directory if it doesn't exist
-	if err := exec.Command("sudo", "mkdir", "-p", "/etc/dnsmasq.d").Run(); err != nil {
+	if err := exec.Command("sudo", "mkdir", "-p", filepath.Dir(dnsmasqDropIn)).Run(); err != nil {
 		return fmt.Errorf("failed to create dnsmasq.d directory: %w", err)
 	}
 

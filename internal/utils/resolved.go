@@ -86,10 +86,10 @@ func setupSystemdResolved() error {
 		return fmt.Errorf("failed to make %s readable: %w", path, err)
 	}
 
-	if FileExists(stale) {
-		if err := exec.Command("sudo", "rm", "-f", stale).Run(); err != nil {
-			return fmt.Errorf("failed to remove %s: %w", stale, err)
-		}
+	// No FileExists check first: it runs without sudo, so it would miss a
+	// file in a directory only root can read.
+	if err := exec.Command("sudo", "rm", "-f", stale).Run(); err != nil {
+		return fmt.Errorf("failed to remove %s: %w", stale, err)
 	}
 
 	if err := exec.Command("sudo", "systemctl", "restart", "systemd-resolved").Run(); err != nil {
