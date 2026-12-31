@@ -185,8 +185,8 @@ func cleanupDNSMacOS() error {
 func cleanupDNSLinux() error {
 	// Remove systemd-resolved configuration if it exists
 	if CommandExists("resolvectl") || CommandExists("systemd-resolve") {
-		// Remove the DNS configuration drop-in file
-		exec.Command("sudo", "rm", "-f", "/etc/systemd/resolved.conf.d/ingot.conf").Run()
+		// Remove whichever file dns-setup wrote (it depends on systemd's version)
+		exec.Command("sudo", "rm", "-f", resolvedDelegate, resolvedDropIn).Run()
 
 		// Restart systemd-resolved
 		exec.Command("sudo", "systemctl", "restart", "systemd-resolved").Run()
@@ -224,12 +224,12 @@ func TestDomainResolverStatus() (configured bool, detail string) {
 		}
 		return false, "/etc/resolver/test missing"
 	case "linux":
-		for _, path := range []string{"/etc/systemd/resolved.conf.d/ingot.conf", "/etc/dnsmasq.d/ingot.conf"} {
+		for _, path := range []string{resolvedDelegate, resolvedDropIn, "/etc/dnsmasq.d/ingot.conf"} {
 			if FileExists(path) {
 				return true, path
 			}
 		}
-		return false, "no ingot.conf under /etc/systemd/resolved.conf.d or /etc/dnsmasq.d"
+		return false, "no Ingot file under /etc/systemd/dns-delegate.d, /etc/systemd/resolved.conf.d or /etc/dnsmasq.d"
 	default:
 		return false, "automatic resolver setup is not supported on " + runtime.GOOS
 	}
@@ -303,38 +303,6 @@ func setupTestDomainResolverLinux() error {
 	fmt.Println("  DNS Server: 127.0.0.1:" + dnsPort())
 	fmt.Println("\nAlternatively, you can add entries to /etc/hosts for each project:")
 	fmt.Println("  127.0.0.1  myproject.test")
-
-	return nil
-}
-
-// setupSystemdResolved configures systemd-resolved for .test domains
-func setupSystemdResolved() error {
-	// Create resolved.conf.d directory if it doesn't exist
-	if err := exec.Command("sudo", "mkdir", "-p", "/etc/systemd/resolved.conf.d").Run(); err != nil {
-		return fmt.Errorf("failed to create resolved.conf.d directory: %w", err)
-	}
-
-	// Create configuration for .test domain
-	resolved := "[Resolve]\nDNS=127.0.0.1:" + dnsPort() + "\nDomains=~test\n"
-
-	// Write configuration file
-	cmd := exec.Command("sudo", "tee", "/etc/systemd/resolved.conf.d/ingot.conf")
-	cmd.Stdin = strings.NewReader(resolved)
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("failed to write resolved configuration: %w", err)
-	}
-
-	// Restart systemd-resolved
-	if err := exec.Command("sudo", "systemctl", "restart", "systemd-resolved").Run(); err != nil {
-		return fmt.Errorf("failed to restart systemd-resolved: %w", err)
-	}
-
-	// Flush DNS cache
-	if CommandExists("resolvectl") {
-		exec.Command("sudo", "resolvectl", "flush-caches").Run()
-	} else if CommandExists("systemd-resolve") {
-		exec.Command("sudo", "systemd-resolve", "--flush-caches").Run()
-	}
 
 	return nil
 }

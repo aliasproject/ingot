@@ -353,6 +353,9 @@ func (h *Handler) doctorNetwork(r *doctorReport) {
 	} else {
 		r.fail("Host resolver not configured for .test ("+detail+")", "ingot dns-setup")
 	}
+	if utils.ResolverSendsAllLookups() {
+		r.warn(fmt.Sprintf("Every DNS lookup on this machine also goes to %s, not only .test", config.DNSContainer()), "ingot dns-setup")
+	}
 
 	probe := "ingot-doctor-probe.test"
 	dnsAddr := "127.0.0.1:" + h.config.Ports().DNS
