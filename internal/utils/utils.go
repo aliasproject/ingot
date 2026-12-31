@@ -225,11 +225,15 @@ func TestDomainResolverStatus() (configured bool, detail string) {
 		return false, "/etc/resolver/test missing"
 	case "linux":
 		for _, path := range []string{resolvedDelegate, resolvedDropIn, "/etc/dnsmasq.d/ingot.conf"} {
-			if FileExists(path) {
-				return true, path
+			if !FileExists(path) {
+				continue
 			}
+			if path == resolvedDelegate && systemdVersion() < delegateMinVersion {
+				continue // this systemd doesn't read it
+			}
+			return true, path
 		}
-		return false, "no Ingot file under /etc/systemd/dns-delegate.d, /etc/systemd/resolved.conf.d or /etc/dnsmasq.d"
+		return false, "no Ingot file this system reads under /etc/systemd/dns-delegate.d, /etc/systemd/resolved.conf.d or /etc/dnsmasq.d"
 	default:
 		return false, "automatic resolver setup is not supported on " + runtime.GOOS
 	}

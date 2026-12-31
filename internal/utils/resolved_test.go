@@ -1,6 +1,9 @@
 package utils
 
 import (
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -46,5 +49,98 @@ func TestResolvedConfig(t *testing.T) {
 	// resolved ignores files with any other suffix.
 	if !strings.HasSuffix(resolvedDelegate, ".dns-delegate") {
 		t.Errorf("%s must end in .dns-delegate", resolvedDelegate)
+	}
+}
+
+// fakeResolved points the resolver files at a temporary directory and puts
+// stand-ins for sudo, systemctl and resolvectl first on PATH, so nothing
+// reaches this machine's resolver. sudo runs its command under umask 077.
+func fakeResolved(t *testing.T, version string) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("systemd-resolved is Linux only")
+	}
+	root, bin := t.TempDir(), t.TempDir()
+	oldDropIn, oldDelegate := resolvedDropIn, resolvedDelegate
+	t.Cleanup(func() { resolvedDropIn, resolvedDelegate = oldDropIn, oldDelegate })
+	resolvedDropIn = filepath.Join(root, "resolved.conf.d", "ingot.conf")
+	resolvedDelegate = filepath.Join(root, "dns-delegate.d", "ingot.dns-delegate")
+	for name, script := range map[string]string{
+		"sudo":       "umask 077\nexec \"$@\"",
+		"systemctl":  "exit 0",
+		"resolvectl": "[ \"$1\" = --version ] && echo 'systemd " + version + " (test)'\nexit 0",
+	} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func writeFile(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSetupSystemdResolvedReplacesTheOtherFile(t *testing.T) {
+	for _, tc := range []struct {
+		version  string
+		delegate bool
+	}{{"263", true}, {"257", false}} {
+		t.Run(tc.version, func(t *testing.T) {
+			fakeResolved(t, tc.version)
+			want, stale := resolvedDropIn, resolvedDelegate
+			if tc.delegate {
+				want, stale = resolvedDelegate, resolvedDropIn
+			}
+			writeFile(t, stale)
+			if got := ResolverSendsAllLookups(); got != tc.delegate {
+				t.Errorf("before setup: ResolverSendsAllLookups() = %v, want %v", got, tc.delegate)
+			}
+
+			if err := setupSystemdResolved(); err != nil {
+				t.Fatal(err)
+			}
+			if FileExists(stale) {
+				t.Errorf("%s is still there", stale)
+			}
+			// resolved runs as its own user, so others must be able to read it.
+			for path, mode := range map[string]os.FileMode{filepath.Dir(want): 0o755, want: 0o644} {
+				info, err := os.Stat(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if info.Mode().Perm() != mode {
+					t.Errorf("%s has mode %o, want %o", path, info.Mode().Perm(), mode)
+				}
+			}
+			if ResolverSendsAllLookups() {
+				t.Error("after setup: ResolverSendsAllLookups() = true")
+			}
+			if ok, detail := TestDomainResolverStatus(); !ok || detail != want {
+				t.Errorf("status = %v, %q; want true, %q", ok, detail, want)
+			}
+
+			if err := cleanupDNSLinux(); err != nil {
+				t.Fatal(err)
+			}
+			if FileExists(want) {
+				t.Errorf("cleanup left %s", want)
+			}
+		})
+	}
+}
+
+// After a downgrade the delegate is still there, but nothing reads it.
+func TestDelegateDoesNotCountBeforeSystemd258(t *testing.T) {
+	fakeResolved(t, "257")
+	writeFile(t, resolvedDelegate)
+	if ok, detail := TestDomainResolverStatus(); ok && detail == resolvedDelegate {
+		t.Error("the delegate counts as configured on systemd 257")
 	}
 }

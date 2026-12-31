@@ -348,14 +348,7 @@ func (h *Handler) doctorNetwork(r *doctorReport) {
 		r.warn(fmt.Sprintf("Could not detect host IP: %v", err), "check that the machine has a default route")
 	}
 
-	if configured, detail := utils.TestDomainResolverStatus(); configured {
-		r.ok("Host resolver routes .test to %s (%s)", config.DNSContainer(), detail)
-	} else {
-		r.fail("Host resolver not configured for .test ("+detail+")", "ingot dns-setup")
-	}
-	if utils.ResolverSendsAllLookups() {
-		r.warn(fmt.Sprintf("Every DNS lookup on this machine also goes to %s, not only .test", config.DNSContainer()), "ingot dns-setup")
-	}
+	doctorResolver(r)
 
 	probe := "ingot-doctor-probe.test"
 	dnsAddr := "127.0.0.1:" + h.config.Ports().DNS
@@ -370,6 +363,24 @@ func (h *Handler) doctorNetwork(r *doctorReport) {
 	} else {
 		r.fail("System resolver does not resolve .test domains (browsers won't reach https://<project>.test)",
 			"ingot dns-setup, then restart the resolver (systemd-resolved/dnsmasq)")
+	}
+}
+
+// Variables so tests don't depend on this machine's resolver.
+var (
+	testDomainResolverStatus = utils.TestDomainResolverStatus
+	resolverSendsAllLookups  = utils.ResolverSendsAllLookups
+)
+
+// doctorResolver checks how the host's resolver is pointed at ingot_dns.
+func doctorResolver(r *doctorReport) {
+	if configured, detail := testDomainResolverStatus(); configured {
+		r.ok("Host resolver routes .test to %s (%s)", config.DNSContainer(), detail)
+	} else {
+		r.fail("Host resolver not configured for .test ("+detail+")", "ingot dns-setup")
+	}
+	if resolverSendsAllLookups() {
+		r.warn(fmt.Sprintf("Every DNS lookup on this machine also goes to %s, not only .test", config.DNSContainer()), "ingot dns-setup")
 	}
 }
 

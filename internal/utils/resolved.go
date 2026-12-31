@@ -8,7 +8,8 @@ import (
 	"strings"
 )
 
-const (
+// Variables, not constants, so tests can point them at a temporary directory.
+var (
 	// resolvedDropIn is where Ingot pointed systemd-resolved at ingot_dns
 	// before it used delegates, and still does before systemd 258. DNS= there
 	// adds a server for every lookup, not only .test: Domains=~test sends
@@ -19,10 +20,10 @@ const (
 
 	// resolvedDelegate sends only .test to ingot_dns (systemd.dns-delegate(5)).
 	resolvedDelegate = "/etc/systemd/dns-delegate.d/ingot.dns-delegate"
-
-	// delegateMinVersion is the first systemd that reads *.dns-delegate files.
-	delegateMinVersion = 258
 )
+
+// delegateMinVersion is the first systemd that reads *.dns-delegate files.
+const delegateMinVersion = 258
 
 // parseSystemdVersion reads the major version from `resolvectl --version`,
 // whose first line looks like "systemd 263 (263-1-arch)" or "systemd 258~rc2
@@ -67,7 +68,9 @@ func resolvedConfig(version int, port string) (path, content, stale string) {
 func setupSystemdResolved() error {
 	path, content, stale := resolvedConfig(systemdVersion(), dnsPort())
 
-	if err := exec.Command("sudo", "mkdir", "-p", filepath.Dir(path)).Run(); err != nil {
+	// Set the modes: sudo keeps a strict umask such as 077, and resolved,
+	// which runs as its own user, would silently skip a file it can't read.
+	if err := exec.Command("sudo", "install", "-d", "-m", "0755", filepath.Dir(path)).Run(); err != nil {
 		return fmt.Errorf("failed to create %s: %w", filepath.Dir(path), err)
 	}
 
@@ -75,6 +78,9 @@ func setupSystemdResolved() error {
 	cmd.Stdin = strings.NewReader(content)
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("failed to write %s: %w", path, err)
+	}
+	if err := exec.Command("sudo", "chmod", "0644", path).Run(); err != nil {
+		return fmt.Errorf("failed to make %s readable: %w", path, err)
 	}
 
 	if FileExists(stale) {
