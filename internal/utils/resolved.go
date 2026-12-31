@@ -20,6 +20,9 @@ var (
 
 	// resolvedDelegate sends only .test to ingot_dns (systemd.dns-delegate(5)).
 	resolvedDelegate = "/etc/systemd/dns-delegate.d/ingot.dns-delegate"
+
+	// dnsmasqDropIn does the same where dnsmasq is the resolver.
+	dnsmasqDropIn = "/etc/dnsmasq.d/ingot.conf"
 )
 
 // delegateMinVersion is the first systemd that reads *.dns-delegate files.

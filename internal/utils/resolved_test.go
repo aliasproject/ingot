@@ -61,12 +61,22 @@ func fakeResolved(t *testing.T, version string) {
 		t.Skip("systemd-resolved is Linux only")
 	}
 	root, bin := t.TempDir(), t.TempDir()
-	oldDropIn, oldDelegate := resolvedDropIn, resolvedDelegate
-	t.Cleanup(func() { resolvedDropIn, resolvedDelegate = oldDropIn, oldDelegate })
+	oldDropIn, oldDelegate, oldDnsmasq := resolvedDropIn, resolvedDelegate, dnsmasqDropIn
+	t.Cleanup(func() { resolvedDropIn, resolvedDelegate, dnsmasqDropIn = oldDropIn, oldDelegate, oldDnsmasq })
 	resolvedDropIn = filepath.Join(root, "resolved.conf.d", "ingot.conf")
 	resolvedDelegate = filepath.Join(root, "dns-delegate.d", "ingot.dns-delegate")
+	dnsmasqDropIn = filepath.Join(root, "dnsmasq.d", "ingot.conf")
+
+	// The stand-in sudo runs nothing that names /etc: it notes it here, and
+	// the test fails, since cleanup ignores errors.
+	refused := filepath.Join(bin, "refused")
+	t.Cleanup(func() {
+		if out, err := os.ReadFile(refused); err == nil {
+			t.Errorf("tried to change this machine: %s", out)
+		}
+	})
 	for name, script := range map[string]string{
-		"sudo":       "umask 077\nexec \"$@\"",
+		"sudo":       "case \"$*\" in */etc/*) echo \"$*\" >>'" + refused + "'; exit 1;; esac\numask 077\nexec \"$@\"",
 		"systemctl":  "exit 0",
 		"resolvectl": "[ \"$1\" = --version ] && echo 'systemd " + version + " (test)'\nexit 0",
 	} {
@@ -126,11 +136,14 @@ func TestSetupSystemdResolvedReplacesTheOtherFile(t *testing.T) {
 				t.Errorf("status = %v, %q; want true, %q", ok, detail, want)
 			}
 
+			writeFile(t, dnsmasqDropIn)
 			if err := cleanupDNSLinux(); err != nil {
 				t.Fatal(err)
 			}
-			if FileExists(want) {
-				t.Errorf("cleanup left %s", want)
+			for _, path := range []string{want, dnsmasqDropIn} {
+				if FileExists(path) {
+					t.Errorf("cleanup left %s", path)
+				}
 			}
 		})
 	}

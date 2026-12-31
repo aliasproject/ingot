@@ -193,8 +193,8 @@ func cleanupDNSLinux() error {
 	}
 
 	// Remove dnsmasq configuration if it exists
-	if FileExists("/etc/dnsmasq.d/ingot.conf") {
-		exec.Command("sudo", "rm", "-f", "/etc/dnsmasq.d/ingot.conf").Run()
+	if FileExists(dnsmasqDropIn) {
+		exec.Command("sudo", "rm", "-f", dnsmasqDropIn).Run()
 		if CommandExists("systemctl") {
 			exec.Command("sudo", "systemctl", "restart", "dnsmasq").Run()
 		} else {
@@ -224,7 +224,7 @@ func TestDomainResolverStatus() (configured bool, detail string) {
 		}
 		return false, "/etc/resolver/test missing"
 	case "linux":
-		for _, path := range []string{resolvedDelegate, resolvedDropIn, "/etc/dnsmasq.d/ingot.conf"} {
+		for _, path := range []string{resolvedDelegate, resolvedDropIn, dnsmasqDropIn} {
 			if !FileExists(path) {
 				continue
 			}
@@ -322,7 +322,7 @@ func setupDnsmasq() error {
 	dnsmasq := "server=/test/127.0.0.1#" + dnsPort() + "\n"
 
 	// Write configuration file
-	cmd := exec.Command("sudo", "tee", "/etc/dnsmasq.d/ingot.conf")
+	cmd := exec.Command("sudo", "tee", dnsmasqDropIn)
 	cmd.Stdin = strings.NewReader(dnsmasq)
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("failed to write dnsmasq configuration: %w", err)
