@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -185,16 +186,16 @@ func cleanupDNSMacOS() error {
 func cleanupDNSLinux() error {
 	// Remove systemd-resolved configuration if it exists
 	if CommandExists("resolvectl") || CommandExists("systemd-resolve") {
-		// Remove the DNS configuration drop-in file
-		exec.Command("sudo", "rm", "-f", "/etc/systemd/resolved.conf.d/ingot.conf").Run()
+		// Remove whichever file dns-setup wrote (it depends on systemd's version)
+		exec.Command("sudo", "rm", "-f", resolvedDelegate, resolvedDropIn).Run()
 
 		// Restart systemd-resolved
 		exec.Command("sudo", "systemctl", "restart", "systemd-resolved").Run()
 	}
 
 	// Remove dnsmasq configuration if it exists
-	if FileExists("/etc/dnsmasq.d/ingot.conf") {
-		exec.Command("sudo", "rm", "-f", "/etc/dnsmasq.d/ingot.conf").Run()
+	if FileExists(dnsmasqDropIn) {
+		exec.Command("sudo", "rm", "-f", dnsmasqDropIn).Run()
 		if CommandExists("systemctl") {
 			exec.Command("sudo", "systemctl", "restart", "dnsmasq").Run()
 		} else {
@@ -224,12 +225,16 @@ func TestDomainResolverStatus() (configured bool, detail string) {
 		}
 		return false, "/etc/resolver/test missing"
 	case "linux":
-		for _, path := range []string{"/etc/systemd/resolved.conf.d/ingot.conf", "/etc/dnsmasq.d/ingot.conf"} {
-			if FileExists(path) {
-				return true, path
+		for _, path := range []string{resolvedDelegate, resolvedDropIn, dnsmasqDropIn} {
+			if !FileExists(path) {
+				continue
 			}
+			if path == resolvedDelegate && systemdVersion() < delegateMinVersion {
+				continue // this systemd doesn't read it
+			}
+			return true, path
 		}
-		return false, "no ingot.conf under /etc/systemd/resolved.conf.d or /etc/dnsmasq.d"
+		return false, "no Ingot file this system reads under /etc/systemd/dns-delegate.d, /etc/systemd/resolved.conf.d or /etc/dnsmasq.d"
 	default:
 		return false, "automatic resolver setup is not supported on " + runtime.GOOS
 	}
@@ -307,42 +312,10 @@ func setupTestDomainResolverLinux() error {
 	return nil
 }
 
-// setupSystemdResolved configures systemd-resolved for .test domains
-func setupSystemdResolved() error {
-	// Create resolved.conf.d directory if it doesn't exist
-	if err := exec.Command("sudo", "mkdir", "-p", "/etc/systemd/resolved.conf.d").Run(); err != nil {
-		return fmt.Errorf("failed to create resolved.conf.d directory: %w", err)
-	}
-
-	// Create configuration for .test domain
-	resolved := "[Resolve]\nDNS=127.0.0.1:" + dnsPort() + "\nDomains=~test\n"
-
-	// Write configuration file
-	cmd := exec.Command("sudo", "tee", "/etc/systemd/resolved.conf.d/ingot.conf")
-	cmd.Stdin = strings.NewReader(resolved)
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("failed to write resolved configuration: %w", err)
-	}
-
-	// Restart systemd-resolved
-	if err := exec.Command("sudo", "systemctl", "restart", "systemd-resolved").Run(); err != nil {
-		return fmt.Errorf("failed to restart systemd-resolved: %w", err)
-	}
-
-	// Flush DNS cache
-	if CommandExists("resolvectl") {
-		exec.Command("sudo", "resolvectl", "flush-caches").Run()
-	} else if CommandExists("systemd-resolve") {
-		exec.Command("sudo", "systemd-resolve", "--flush-caches").Run()
-	}
-
-	return nil
-}
-
 // setupDnsmasq configures dnsmasq for .test domains
 func setupDnsmasq() error {
 	// Create dnsmasq.d directory if it doesn't exist
-	if err := exec.Command("sudo", "mkdir", "-p", "/etc/dnsmasq.d").Run(); err != nil {
+	if err := exec.Command("sudo", "mkdir", "-p", filepath.Dir(dnsmasqDropIn)).Run(); err != nil {
 		return fmt.Errorf("failed to create dnsmasq.d directory: %w", err)
 	}
 
@@ -350,7 +323,7 @@ func setupDnsmasq() error {
 	dnsmasq := "server=/test/127.0.0.1#" + dnsPort() + "\n"
 
 	// Write configuration file
-	cmd := exec.Command("sudo", "tee", "/etc/dnsmasq.d/ingot.conf")
+	cmd := exec.Command("sudo", "tee", dnsmasqDropIn)
 	cmd.Stdin = strings.NewReader(dnsmasq)
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("failed to write dnsmasq configuration: %w", err)
